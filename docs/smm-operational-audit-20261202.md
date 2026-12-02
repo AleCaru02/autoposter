@@ -39,6 +39,8 @@
 
 ## Criterio di rilascio
 
-Il collaudo locale ha superato i 151 comandi di regressione del gate, inclusi i quattro rilanci dopo le correzioni, la build da lockfile e il bundle Cloudflare in dry run. Le prove browser Chromium e WebKit includono login con fixture, dashboard, revisione, calendario, collegamenti social, analytics e profili. La simulazione di collegamento Google ha coperto successo, rifiuto, esito non confermato e ripetizione del caricamento.
+Il collaudo finale locale ha superato 151 comandi di regressione su 151, la build da lockfile e il bundle Cloudflare in dry run. Le prove browser Chromium e WebKit includono login con fixture, dashboard, revisione, calendario, collegamenti social, analytics e profili. La simulazione di collegamento Google ha coperto successo, rifiuto, esito non confermato e ripetizione del caricamento.
 
-Il candidato passa dalla CI GitHub e dalla verifica su un ambiente isolato. L’approvazione del proprietario riguarda push e PR in bozza. Merge, deploy canonico e prove live con spesa o scritture esterne richiedono un’autorizzazione separata. Il [rapporto precedente](./personal-completion-audit-20261118.md) documenta anche le segnalazioni sulle dipendenze Neon Auth, da verificare con il fornitore e con test di compatibilità.
+Su PostgreSQL 17 locale e isolato ho eseguito tutte le 51 migrazioni e superato le verifiche di creazione del database, calendario e onboarding. Ventiquattro richieste concorrenti sullo stesso job Reel hanno prodotto una sola presa in carico. Anche il rinnovo del lease e il rifiuto del token precedente sono passati.
+
+Al rilascio del candidato si applicano il gate GitHub e la verifica su un ambiente isolato. L’approvazione del proprietario riguarda push e PR in bozza. Merge, deploy canonico e prove live con spesa o scritture esterne richiedono un’autorizzazione separata. Il [rapporto precedente](./personal-completion-audit-20261118.md) documenta anche le segnalazioni sulle dipendenze Neon Auth, da verificare con il fornitore e con test di compatibilità.
