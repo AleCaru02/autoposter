@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { normalizePlatformRole, requireSuperAdmin } from "../cloudflare/platform-rbac.js";
 
-const api = readFileSync(new URL("../cloudflare/admin-ban-api.ts", import.meta.url), "utf8");
+const api = readFileSync(new URL("../cloudflare/admin-ban-api.ts", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const entry = readFileSync(new URL("../cloudflare/entry.ts", import.meta.url), "utf8");
 
 const denied = await requireSuperAdmin(new Request("https://example.test/api/admin/customers/customer-a/ban", { method: "POST" }), {});

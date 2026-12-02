@@ -60,7 +60,7 @@ jobs:
       - { name: SSRF network guard and redirect validation, run: "npm run test:network-guard" }
       - { name: Worker scheduler disabled by default (Vercel canonical), run: "npm run test:worker-scheduler-guard" }
       - { name: Reel engine real FFmpeg render and technical QA, run: "npm run test:reel-render" }
-      - { name: Meta Reel publish preflight and ambiguous outcome safety, run: "npx tsx tests/meta-reels-publisher.test.ts" }
+      - { name: Meta Reel preflight and no external writes, run: "npx tsx tests/meta-reels-publisher.test.ts" }
       - { name: Weekly autonomous Reel pilot and QA approval policy, run: "npx tsx tests/reel-automatic-pilot.test.ts" }
       - { name: Reel pipeline resumable steps cost and anti-fabrication, run: "npm run test:reel-pipeline" }
       - { name: Vercel render route fail-closed contract, run: "npm run test:vercel-render-route" }
@@ -197,11 +197,13 @@ jobs:
       - { name: Release candidate migration safety regression, run: "npm run test:release-candidate-migration" }
       - { name: Autopilot route contract, run: "npm run test:autopilot-route" }
       - { name: Cron autopilot AI kill switch, run: "npm run test:autopilot-guard" }
+      - { name: One-shot canary security and expiration, run: "npx tsx tests/autopilot-one-shot-canary.test.ts" }
       - { name: Autopilot spend guards before paid generation, run: "npm run test:autopilot-spend-guards" }
       - { name: Read-only historical metrics import, run: "npm run test:historical-metrics" }
       - { name: Images on Blob with verified migration, run: "npm run test:image-storage" }
       - { name: Fail-closed social and analytics cron contract, run: "npx tsx tests/vercel-social-cron-route.test.ts" }
       - { name: Italian Instagram website post pilot regression, run: "npm run test:instagram-website-pilot" }
+      - { name: Daily GBP drafts and profile brand scoping, run: "npm run test:gbp-daily-draft && npm run test:gbp-site-brand" }
       - { name: OpenAI text contract, run: "npm run test:openai" }
       - name: OpenAI text live probe
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[text-live]')

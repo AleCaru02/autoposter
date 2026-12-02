@@ -140,7 +140,7 @@ const calendarJob = {
   profile_id: profileId,
   variant_id: variantId,
   provider: "FACEBOOK",
-  state: "BLOCKED_APPROVAL",
+  state: "SCHEDULED",
   scheduled_at: future,
   idempotency_key: "ui-qa-job",
   attempt_count: 0,
@@ -179,6 +179,7 @@ const providerBase = {
 };
 
 const socialStatus = {
+  safeMode: "ON",
   providers: [
     { ...providerBase, provider: "FACEBOOK", status: "ACTIVE", accountId: "page-fixture", accountName: "Pagina UI QA", permissions: ["pages_read_engagement"], accountType: "PAGE", readiness: { state: "PASS_REAL", detail: "Collegamento disponibile." } },
     { ...providerBase, provider: "INSTAGRAM", status: "DISCONNECTED", accountId: null, accountName: null, permissions: [], accountType: null, readiness: { state: "USER_ACTION_REQUIRED", detail: "Collega un account Instagram." } },
@@ -360,6 +361,7 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
   try {
     await open(page, "/app/dashboard", "I tuoi social, sotto controllo.");
     await page.locator(".dashboard-issues").getByText("1 uscita oltre la data prevista").waitFor();
+    await page.locator(".dashboard-schedule").getByText("In attesa · simulazione Meta", { exact: true }).waitFor();
     assert.equal(await page.locator(".dashboard-schedule .dashboard-list article").count(), 1, label + " upcoming list excludes overdue jobs");
     assert.equal(await page.locator(".dashboard-schedule").getByText("LinkedIn", { exact: true }).count(), 0, label + " overdue channel is not shown as upcoming");
     assert.equal(await page.locator(".dashboard-clear").count(), 0, label + " overdue jobs require attention");
@@ -438,6 +440,8 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
 
     await open(page, "/app/social", "Collegamenti social");
     await page.getByText("Pagina UI QA", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Safe Mode attivo. Gli invii automatici sono sospesi.", { exact: true }).waitFor();
+    await page.locator(".social-card").filter({ has: page.getByRole("heading", { name: "Facebook", exact: true }) }).getByText("Pubblicazione in simulazione.", { exact: true }).waitFor();
     await assertNoDocumentOverflow(page, label + " social");
 
     await open(page, "/app/analytics", "Risultati dei tuoi social");

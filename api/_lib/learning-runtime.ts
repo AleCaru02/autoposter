@@ -52,8 +52,8 @@ export async function runLearningRuntime(env: LearningRuntimeEnv, requestedProfi
       result.insightsPersisted += Number(persisted[0]?.count ?? 0);
       if (output.result.status === "READY") result.profilesReady += 1;
       else result.profilesInsufficient += 1;
-    } catch (reason) {
-      console.error("learning-profile-refresh-failed", profile.id, reason instanceof Error ? reason.message : "unknown");
+    } catch {
+      console.error("learning-profile-refresh-failed", { code: "LEARNING_REFRESH_FAILED" });
       result.errors.push("LEARNING_REFRESH_FAILED");
     }
   }

@@ -107,5 +107,5 @@ assert.match(src,/runContentAutopilotSerialized\(/);
 assert.match(src,/profileId:scope\.profileId,maxGenerations:1/);
 assert.match(src,/CANARY_WINDOW_MS=24\*60\*60\*1000/);
 const config=JSON.parse(readFileSync(new URL("../vercel.json",import.meta.url),"utf8"));
-assert.deepEqual(config.crons.filter((c:{path:string})=>c.path==="/api/cron-canary"),[{path:"/api/cron-canary",schedule:"*/10 * 17 11 *"}]);
+assert.ok(!config.crons.some((entry: { path: string }) => entry.path === "/api/cron-canary"), "An expired one-off canary must not recur annually.");
 console.log("One-shot authenticated AI canary, cost window and no repeat: PASS");

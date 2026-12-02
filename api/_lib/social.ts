@@ -5,6 +5,7 @@ import { assertInstagramCaption, instagramCarouselChildForm, instagramCarouselPa
 import { toInstagramJpeg } from "./instagram-jpeg.js";
 import { neonDataApiUrl } from "./neon-endpoints.js";
 import { dataApiFetch } from "./cold-start-fetch.js";
+import { isMetaProvider, META_PUBLICATION_STATE } from "../../src/lib/social-publication-policy.js";
 
 const DATA_API = neonDataApiUrl();
 const PROVIDERS = ["INSTAGRAM", "FACEBOOK", "LINKEDIN", "GBP"] as const;
@@ -157,6 +158,14 @@ export function assertSocialPublishingAllowed(env: Pick<SocialEnv, "SAFE_MODE">)
   });
 }
 
+function assertProviderWriteAllowed(provider: SocialProvider) {
+  if (isMetaProvider(provider)) {
+    throw publishError(META_PUBLICATION_STATE, {
+      customerMessage: "La pubblicazione su Instagram e Facebook resta in simulazione.",
+    });
+  }
+}
+
 type ProviderErrorNumbers = { providerCode?: number | undefined; providerSubcode?: number | undefined };
 
 function safeProviderErrorNumber(value: unknown) {
@@ -198,6 +207,8 @@ export function retryDelaySeconds(jobId: string, attemptNo: number) {
 async function providerRequest(input: string | URL, init: RequestInit, options: {
   provider: SocialProvider; stage: string; visibleWrite?: boolean; beforeVisibleWrite?: PublishBoundary; timeoutMs?: number;
 }) {
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") assertProviderWriteAllowed(options.provider);
   const visibleWrite = options.visibleWrite === true;
   if (visibleWrite && options.beforeVisibleWrite) await options.beforeVisibleWrite();
   const controller = new AbortController();
@@ -982,6 +993,7 @@ async function handleStatus(request: Request, env: SocialEnv) {
     }),
     linkedinOrganizationMode: linkedinOrganizationMode(env),
     publishingBaseUrlConfigured: Boolean(env.APP_BASE_URL),
+    safeMode: socialSafeModeState(env),
   });
 }
 
@@ -1675,6 +1687,7 @@ async function processJob(sql: Sql, job: JobRecord, env: SocialEnv) {
     const demoResult = await completeDemoPublication(sql, job);
     if (demoResult) return demoResult;
     assertSocialPublishingAllowed(env);
+    assertProviderWriteAllowed(job.provider);
     if (job.profile_id !== env.SOCIAL_PILOT_PROFILE_ID) throw terminalPublishError("PILOT_PROFILE_NOT_ALLOWED");
     // Never turn an approval of an old draft into a surprise post weeks later.
     if (!publicationDateIsFresh(job.scheduled_at)) throw terminalPublishError("PUBLICATION_SCHEDULE_TOO_OLD");
