@@ -2,14 +2,17 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { CapabilityKey } from "../capabilities.js";
-import { cinematicClipPrompt, cinematicClipSeconds, cinematicVisualReserveUsd, CINEMATIC_MODEL, type CinematicQuote } from "./reel-cinematic.js";
+import { cinematicCapability, cinematicClipPrompt, cinematicClipSeconds, cinematicVisualReserveUsd, CINEMATIC_MODEL, type CinematicQuote } from "./reel-cinematic.js";
+import { wavespeedShot, wavespeedVisualCapUsd, WAVESPEED_SHOT_COUNT } from "./wavespeed-video.js";
 import { runMediaBinary } from "./media-binaries.js";
 import { composeDeterministicTypography } from "../deterministic-text-compositor.js";
 import { TypographyPreflightError } from "../deterministic-text-layout.js";
 import type { TechnicalUsage } from "./capability-meter.js";
 import { narrationText, REEL_SCRIPT_LENGTH_ERRORS, validateReelScript, type ReelScript, type ReelSource, type ScriptRequestOptions } from "./reel-script.js";
 import { renderCaptionPng, splitCaptionCues, timeCaptionCues } from "./reel-captions.js";
-import { changeAudioTempo, extractFrame, renderReel, type ReelSceneInput } from "./reel-render.js";
+import { changeAudioTempo, extractFrame, renderReel, REEL_FPS, type ReelSceneInput } from "./reel-render.js";
+import { REEL_HEIGHT, REEL_WIDTH } from "./reel-captions.js";
+import { renderMotionFrames, validMotionDirection, type ReelMotionOverlay } from "./reel-motion.js";
 import { loudnessQa, loudnormFilter, measureLoudness, probeAudioSeconds, probeReel, reelTechnicalQa, type LoudnessMeasure, type ReelProbe } from "./reel-probe.js";
 import { estimateTtsCostUsd, TTS_COST_BASIS, TTS_RATES } from "./openai-tts.js";
 import { countWords, DEFAULT_REEL_DURATION, planVoiceFit, REEL_TAIL_SECONDS, scriptTargets, type ReelDurationPolicy } from "./reel-duration.js";
@@ -90,7 +93,7 @@ export type ReelDeps = {
   /** Generates one 9:16 still (metered internally through ImageGenerationMetering). */
   generateSceneImage(input: { job: RenderJob; context: ReelContext; index: number; visualBrief: string; voiceover: string }): Promise<{ stored: StoredArtifact; costUsd: number }>;
   cinematic?: {
-    submit(input: { prompt: string; seconds: number; quote: CinematicQuote; quotedCostUsd: number }): Promise<string>;
+    submit(input: { index: number; prompt: string; seconds: number; quote: CinematicQuote; quotedCostUsd: number }): Promise<string>;
     collect(job: RenderJob, index: number, requestId: string): Promise<StoredArtifact | null>;
   };
   synthesize(text: string, tone: string | null, policy: ReelDurationPolicy): Promise<{
@@ -141,6 +144,7 @@ export function sceneDurations(script: ReelScript, narrationSeconds: number, tai
 }
 
 function visualCostReserve(job: RenderJob, scenes: number, policy: ReelDurationPolicy) {
+  if (job.cinematic?.provider === "WAVESPEED") return wavespeedVisualCapUsd();
   return job.cinematic
     ? cinematicVisualReserveUsd(policy.maxSeconds, scenes, job.cinematic.rateUsd)
     : scenes * REEL_COST_RESERVE_USD.image;
@@ -161,14 +165,15 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
   if (job.artifacts.script) return { artifacts: job.artifacts, cost: 0 }; // resume: already paid and persisted
   const policy = jobDurationPolicy(job);
   const targets = scriptTargets(policy);
+  const exactScenes = job.cinematic?.provider === "WAVESPEED" ? WAVESPEED_SHOT_COUNT : undefined;
   const worstRest = visualCostReserve(job, targets.maxScenes, policy) + REEL_COST_RESERVE_USD.voice;
   // Worst case includes one corrective rewrite of the script.
   assertWithinJobCap(job, 2 * REEL_COST_RESERVE_USD.script + worstRest, capUsd);
   const request = (idempotencyKey: string, feedback: string | null) => deps.metered({
-    capability: "ai.reel.script",
+    capability: exactScenes && !feedback ? "video.reel.budget.script" : "ai.reel.script",
     idempotencyKey,
     estimatedUsd: REEL_COST_RESERVE_USD.script,
-    run: () => deps.generateScript(context.source, { policy, feedback, cinematic: Boolean(job.cinematic) }),
+    run: () => deps.generateScript(context.source, { policy, feedback, cinematic: Boolean(job.cinematic), exactScenes }),
     encode: (script) => ({ script }),
     decode: (cached) => cached.script as ReelScript,
   });
@@ -176,18 +181,20 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
   let cost = first.costUsd;
   let script = first.value;
   let attempts = 1;
-  let errors = validateReelScript(script, context.source, policy);
-  const lengthOnly = errors.length > 0 && errors.every((code) => (REEL_SCRIPT_LENGTH_ERRORS as readonly string[]).includes(code));
-  if (lengthOnly) {
+  let errors = validateReelScript(script, context.source, policy, exactScenes);
+  const canCorrect = errors.length > 0 && errors.every((code) => (REEL_SCRIPT_LENGTH_ERRORS as readonly string[]).includes(code) || code === "REEL_SCRIPT_MOTION_MISSING");
+  if (canCorrect) {
     // One corrective rewrite (~0,01 $) is far cheaper than paying images for a Reel that is too long.
     assertWithinJobCap({ ...job, cost_usd: job.cost_usd + cost }, REEL_COST_RESERVE_USD.script + worstRest, capUsd);
     const words = countWords(narrationText(script));
-    const feedback = `La versione precedente aveva ${words} parole e ${script.scenes.length} scene. Riscrivila con ${targets.minWords}-${targets.maxWords} parole totali di voiceover e ${targets.minScenes}-${targets.maxScenes} scene, mantenendo hook, messaggio e call to action.`;
+    const sceneCount = exactScenes ? `${exactScenes} scene` : `${targets.minScenes}-${targets.maxScenes} scene`;
+    const fixMotion = errors.includes("REEL_SCRIPT_MOTION_MISSING") ? " In almeno due scene indica una reazione grafica valida con le posizioni del gesto e l'istante in cui avviene." : "";
+    const feedback = `La versione precedente aveva ${words} parole e ${script.scenes.length} scene. Riscrivila con ${targets.minWords}-${targets.maxWords} parole totali di voiceover e ${sceneCount}, mantenendo hook, messaggio e call to action.${fixMotion}`;
     const second = await request(`reel-script:v1:${job.id}:fix1`, feedback);
     cost += second.costUsd;
     script = second.value;
     attempts = 2;
-    errors = validateReelScript(script, context.source, policy);
+    errors = validateReelScript(script, context.source, policy, exactScenes);
   }
   if (errors.length) return stopAfterSpend(job, deps, job.artifacts, cost, new ReelPipelineError("REEL_SCRIPT_REJECTED", false, errors.join(",")));
   const lengthControl = { policy, scriptWords: countWords(narrationText(script)), scriptAttempts: attempts, scenes: script.scenes.length };
@@ -278,10 +285,13 @@ async function runCinematicVisuals(job: RenderJob, deps: ReelDeps, capUsd: numbe
   const { script, voice } = job.artifacts;
   if (!provider || !quote) throw new ReelPipelineError("REEL_CINEMATIC_NOT_CONFIGURED", false);
   if (!script || !voice || voice.blocked) throw new ReelPipelineError("REEL_RENDER_INPUTS_MISSING", false);
-  const seconds = sceneDurations(script, voice.seconds, voice.tailSeconds).map(cinematicClipSeconds);
+  const wavespeed = quote.provider === "WAVESPEED";
+  if (wavespeed && script.scenes.length !== WAVESPEED_SHOT_COUNT) throw new ReelPipelineError("REEL_SCRIPT_SCENES_INVALID", false);
+  const seconds = wavespeed ? script.scenes.map((_, index) => wavespeedShot(index).length)
+    : sceneDurations(script, voice.seconds, voice.tailSeconds).map(cinematicClipSeconds);
   const requests = [...(job.artifacts.clipRequests ?? [])];
   const scenes = [...(job.artifacts.scenes ?? [])];
-  const quoteFor = (index: number) => Number((seconds[index] * quote.rateUsd).toFixed(6));
+  const quoteFor = (index: number) => wavespeed ? wavespeedShot(index).ceilingUsd : Number((seconds[index] * quote.rateUsd).toFixed(6));
   const missing = script.scenes.map((_, index) => index).filter((index) => !requests.some((request) => request.index === index));
   assertWithinJobCap(job, missing.reduce((sum, index) => sum + quoteFor(index), 0), capUsd);
   async function save(costDeltaUsd = 0) {
@@ -291,18 +301,18 @@ async function runCinematicVisuals(job: RenderJob, deps: ReelDeps, capUsd: numbe
     job.cost_usd += costDeltaUsd;
   }
   for (const index of missing) {
-    if (deps.now() + 40_000 > deadlineAt) return null;
+    if (deps.now() + 55_000 > deadlineAt) return null;
     const quotedCostUsd = quoteFor(index);
     const result = await deps.metered({
-      capability: "visual.higgsfield.api",
-      costBucket: "HIGGSFIELD",
-      idempotencyKey: `reel-kling:v1:${job.id}:${index}`,
+      capability: cinematicCapability(quote.provider),
+      costBucket: wavespeed ? undefined : "HIGGSFIELD",
+      idempotencyKey: `reel-${wavespeed ? "wavespeed" : "kling"}:v1:${job.id}:${index}`,
       estimatedUsd: quotedCostUsd,
       run: async () => {
         const prompt = cinematicClipPrompt(script.scenes[index].visualBrief, script.scenes[index - 1]?.visualBrief, index === 0);
-        const requestId = await provider.submit({ prompt, seconds: seconds[index], quote, quotedCostUsd });
+        const requestId = await provider.submit({ index, prompt, seconds: seconds[index], quote, quotedCostUsd });
         const value = { index, requestId, expiresAt: deps.now() + 40 * 60_000 };
-        return { value, usage: [{ operation: "REEL_KLING_CLIP", model: CINEMATIC_MODEL, inputTokens: null, outputTokens: null, costUsd: quotedCostUsd,
+        return { value, usage: [{ operation: wavespeed ? "REEL_WAVESPEED_CLIP" : "REEL_KLING_CLIP", model: wavespeed ? wavespeedShot(index).model : CINEMATIC_MODEL, inputTokens: null, outputTokens: null, costUsd: quotedCostUsd,
           metadata: { cost_basis: "CONFIGURED_UPPER_ESTIMATE", clip_seconds: seconds[index], provider_request_id: requestId } }] };
       },
       encode: (request) => request,
@@ -338,7 +348,10 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
   const dir = mkdtempSync(join(tmpdir(), "reel-render-"));
   try {
     const tail = voice.tailSeconds ?? REEL_TAIL_SECONDS;
-    const durations = sceneDurations(script, voice.seconds, tail);
+    const total = voice.seconds + tail;
+    const durations = job.cinematic?.provider === "WAVESPEED"
+      ? script.scenes.map((_, index) => total * (index === 0 ? 0.2 : 0.16))
+      : sceneDurations(script, voice.seconds, tail);
     const renderScenes: ReelSceneInput[] = [];
     for (const scene of scenes) {
       const path = join(dir, `scene-${scene.index}.${scene.kind === "VIDEO" ? "mp4" : "png"}`);
@@ -372,8 +385,25 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
       writeFileSync(pngPath, await renderCaptionPng(cue.text, { accentColor: context.brandAccent ?? undefined }));
       captions.push({ pngPath, start: cue.start, end: cue.end });
     }
+    const motion: ReelMotionOverlay[] = [];
+    if (job.cinematic) {
+      let cut = 0;
+      for (const [index, scene] of script.scenes.entries()) {
+        const duration = durations[index];
+        const start = cut;
+        cut += duration;
+        if (motion.length === 3 || !validMotionDirection(scene.motion)) continue;
+        const at = duration * scene.motion.at;
+        const frames = Math.floor(Math.min(1.05, duration - at - 0.12) * REEL_FPS);
+        if (frames < 12) continue;
+        const effect = await renderMotionFrames(scene.motion, context.brandAccent, REEL_WIDTH, REEL_HEIGHT, frames, (frame, png) => {
+          writeFileSync(join(dir, `motion-${index}-${frame}.png`), png);
+        });
+        motion.push({ ...effect, pngPattern: join(dir, `motion-${index}-%d.png`), start: start + at, frames });
+      }
+    }
     const outputPath = join(dir, "reel.mp4");
-    const rendered = await renderReel({ scenes: renderScenes, captions, audioPath, outputPath, loudnorm: loudnormFilter(narrationLoudness) });
+    const rendered = await renderReel({ scenes: renderScenes, captions, motion, audioPath, outputPath, loudnorm: loudnormFilter(narrationLoudness) });
     const probe = await probeReel(outputPath);
     const finalLoudness = await measureLoudness(outputPath);
     const first = renderScenes[0];

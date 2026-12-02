@@ -1,11 +1,16 @@
 import { parseHiggsfieldCredentials } from "../higgsfield.js";
 import { normalizeDurationPolicy, scriptTargets, type ReelDurationPolicy } from "./reel-duration.js";
+import { wavespeedVisualCapUsd, WAVESPEED_SHOT_COUNT } from "./wavespeed-video.js";
 
 export const CINEMATIC_MODEL = "kling-video/v4.0/text-to-video";
 const EDITORIAL_RESERVE_USD = 0.21; // One script rewrite and narration.
-export type CinematicQuote = { rateUsd: number; capUsd: number };
+export type CinematicQuote = { rateUsd: number; capUsd: number; provider?: "WAVESPEED" };
 
-export function cinematicConfig(env: Record<string, string | undefined>) {
+export function cinematicConfig(env: Record<string, string | undefined>, provider?: "KLING" | "WAVESPEED") {
+  if (provider === "WAVESPEED" || (!provider && env.REEL_CINEMATIC_PROVIDER === "WAVESPEED")) {
+    if (!env.WAVESPEED_API_KEY?.trim()) return null;
+    return { rateUsd: 0.02, maxUsd: wavespeedVisualCapUsd() + EDITORIAL_RESERVE_USD, hosts: ["cdn.wavespeed.ai", "static.wavespeed.ai"], provider: "WAVESPEED" as const };
+  }
   const rateUsd = Number(env.REEL_KLING_1080P_MAX_USD_PER_SECOND);
   const maxUsd = Number(env.REEL_CINEMATIC_MAX_COST_USD);
   const hosts = (env.REEL_KLING_MEDIA_HOSTS ?? "").split(",").map((host) => host.trim().toLowerCase()).filter(Boolean);
@@ -15,8 +20,9 @@ export function cinematicConfig(env: Record<string, string | undefined>) {
   return { rateUsd, maxUsd, hosts };
 }
 
-export function cinematicMaxUsd(policy: ReelDurationPolicy, rateUsd: number) {
-  return Math.ceil((cinematicVisualReserveUsd(policy.maxSeconds, scriptTargets(policy).maxScenes, rateUsd) + EDITORIAL_RESERVE_USD) * 100) / 100;
+export function cinematicMaxUsd(policy: ReelDurationPolicy, rateUsd: number, provider?: CinematicQuote["provider"]) {
+  const visual = provider === "WAVESPEED" ? wavespeedVisualCapUsd() : cinematicVisualReserveUsd(policy.maxSeconds, scriptTargets(policy).maxScenes, rateUsd);
+  return Math.ceil((visual + EDITORIAL_RESERVE_USD - 1e-9) * 100) / 100;
 }
 
 export function cinematicVisualReserveUsd(maxSeconds: number, scenes: number, rateUsd: number) {
@@ -26,20 +32,29 @@ export function cinematicVisualReserveUsd(maxSeconds: number, scenes: number, ra
 
 export function readCinematicQuote(value: unknown): CinematicQuote | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { rateUsd, capUsd } = value as Partial<CinematicQuote>;
+  const { rateUsd, capUsd, provider } = value as Partial<CinematicQuote>;
   if (typeof rateUsd !== "number" || !Number.isFinite(rateUsd) || rateUsd <= 0
       || typeof capUsd !== "number" || !Number.isFinite(capUsd) || capUsd <= 0) return undefined;
-  return { rateUsd, capUsd };
+  return { rateUsd, capUsd, ...(provider === "WAVESPEED" ? { provider } : {}) };
 }
 
 export function authorizeCinematicQuote(config: ReturnType<typeof cinematicConfig>, duration: unknown, approvedCap: unknown) {
   if (!config) throw new Error("REEL_CINEMATIC_NOT_CONFIGURED");
   const policy = normalizeDurationPolicy(duration, "CONTENT");
-  if (!policy || policy.maxSeconds > 60) throw new Error("REEL_DURATION_INVALID");
-  const capUsd = cinematicMaxUsd(policy, config.rateUsd);
-  if (capUsd > config.maxUsd || typeof approvedCap !== "number" || approvedCap < capUsd || approvedCap > config.maxUsd)
+  const provider = "provider" in config ? config.provider : undefined;
+  if (!policy || policy.maxSeconds > (provider === "WAVESPEED" ? 30 : 60)) throw new Error("REEL_DURATION_INVALID");
+  const capUsd = cinematicMaxUsd(policy, config.rateUsd, provider);
+  if (capUsd > config.maxUsd + 1e-9 || typeof approvedCap !== "number" || approvedCap < capUsd || approvedCap > config.maxUsd + 1e-9)
     throw new Error("REEL_CINEMATIC_BUDGET_NOT_APPROVED");
-  return { rateUsd: config.rateUsd, capUsd };
+  return { rateUsd: config.rateUsd, capUsd, ...(provider ? { provider } : {}) };
+}
+
+export function cinematicShotCount(policy: ReelDurationPolicy, provider?: CinematicQuote["provider"]) {
+  return provider === "WAVESPEED" ? WAVESPEED_SHOT_COUNT : scriptTargets(policy).maxScenes;
+}
+
+export function cinematicCapability(provider?: CinematicQuote["provider"]) {
+  return provider === "WAVESPEED" ? "video.reel.clip.generate" : "visual.higgsfield.api";
 }
 
 export function cinematicClipSeconds(seconds: number) {
@@ -52,7 +67,7 @@ export function cinematicClipPrompt(brief: string, previousBrief: string | undef
   return [
     "Live-action editorial B-roll, vertical 9:16. Natural physical motion and believable lighting. Keep the principal action inside the central frame.",
     first ? "Start on a visible action in the first frame; open on a tactile detail or an arresting reveal." : "Start in motion; end on a clear shape or direction that can cut into the next shot.",
-    "One continuous shot. Show subject movement, depth and parallax. Use a motivated camera move, realistic motion blur and restrained color. No slideshow, text, watermark, recognisable faces or logos.",
+    "Show a visible gesture and its consequence. A physical action changes an object, the scene or the light. Keep the interaction point unobstructed. Show subject movement, depth and parallax with a motivated camera move. No slideshow, text, watermark, recognisable faces or logos.",
     previousBrief ? `Continuity reference only: ${previousBrief.slice(0, 360)}. Retain the relevant lighting and materials, change the shot scale or viewpoint.` : "",
     `Shot to generate: ${brief.slice(0, 950)}`,
   ].filter(Boolean).join("\n");

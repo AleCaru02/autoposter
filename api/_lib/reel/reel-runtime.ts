@@ -13,6 +13,7 @@ import { finalizeRenderJob, saveRenderStep } from "./render-jobs.js";
 import { ReelPipelineError, type Metered, type ReelContext, type ReelDeps, type RenderJob } from "./reel-pipeline.js";
 import { cinematicConfig } from "./reel-cinematic.js";
 import { pollHiggsfieldReel, submitHiggsfieldReel } from "../reel-video-provider.js";
+import { pollWavespeedShot, submitWavespeedShot } from "./wavespeed-video.js";
 
 export type ReelRuntimeEnv = Record<string, string | undefined>;
 
@@ -93,7 +94,8 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
   const sql = neon(env.DATABASE_URL);
   const budget = new ActivityBudgetEngine(env.DATABASE_URL);
   const apiKey = env.OPENAI_API_KEY;
-  const cinematic = cinematicConfig(env);
+  const kling = cinematicConfig(env, "KLING");
+  const wavespeed = cinematicConfig(env, "WAVESPEED");
   let profileCache: { id: string; profile: Awaited<ReturnType<typeof loadEditorialProfile>>; brand: Awaited<ReturnType<typeof loadProfileBrandContext>> } | null = null;
 
   async function profileContext(profileId: string) {
@@ -120,7 +122,7 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
       throw new ReelPipelineError(preflight.reason ?? "AI_BUDGET_HARD_STOP", false);
     }
     try {
-      await meter.markProviderStarted(eventId, input.costBucket === "HIGGSFIELD" ? input.estimatedUsd : undefined);
+      await meter.markProviderStarted(eventId, input.costBucket === "HIGGSFIELD" || input.capability === "video.reel.clip.generate" ? input.estimatedUsd : undefined);
     } catch (error) {
       await meter.release(eventId, error instanceof Error ? error.message : "PROVIDER_COST_BUDGET_REACHED");
       throw new ReelPipelineError("PROVIDER_COST_BUDGET_REACHED", false);
@@ -202,20 +204,32 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
       const costUsd = image.technicalEvents.reduce((sum, event) => sum + (event.costUsd ?? 0), 0) || 0.25;
       return { stored, costUsd };
     },
-    cinematic: cinematic ? {
-      async submit({ prompt, seconds, quote, quotedCostUsd }) {
-        if (cinematic.rateUsd > quote.rateUsd || quote.capUsd > cinematic.maxUsd)
+    cinematic: kling || wavespeed ? {
+      async submit({ index, prompt, seconds, quote, quotedCostUsd }) {
+        const config = quote.provider === "WAVESPEED" ? wavespeed : kling;
+        if (!config || config.rateUsd > quote.rateUsd || quote.capUsd > config.maxUsd + 1e-9)
           throw new ReelPipelineError("REEL_CINEMATIC_QUOTE_CHANGED", false);
+        if (quote.provider === "WAVESPEED") return submitWavespeedShot(env.WAVESPEED_API_KEY!, index, prompt);
         const job = await submitHiggsfieldReel({ env, clip: {
           prompt, durationSeconds: seconds, resolution: "1080p", quotedCostUsd, authorizedMaxCostUsd: quote.capUsd,
         } });
         return job.requestId;
       },
       async collect(job, index, requestId) {
-        const result = await pollHiggsfieldReel({ env, requestId });
-        if (result.status === "queued" || result.status === "in_progress") return null;
-        if (result.status !== "completed" || !result.videoUrl) throw new ReelPipelineError("REEL_CINEMATIC_PROVIDER_FAILED", false);
-        const bytes = await downloadCinematicClip(result.videoUrl, cinematic.hosts);
+        const useWaveSpeed = job.cinematic?.provider === "WAVESPEED";
+        const config = useWaveSpeed ? wavespeed : kling;
+        if (!config) throw new ReelPipelineError("REEL_CINEMATIC_NOT_CONFIGURED", false);
+        let url: string | null;
+        if (useWaveSpeed) {
+          url = await pollWavespeedShot(env.WAVESPEED_API_KEY!, requestId);
+        } else {
+          const result = await pollHiggsfieldReel({ env, requestId });
+          if (result.status === "queued" || result.status === "in_progress") return null;
+          if (result.status !== "completed" || !result.videoUrl) throw new ReelPipelineError("REEL_CINEMATIC_PROVIDER_FAILED", false);
+          url = result.videoUrl;
+        }
+        if (!url) return null;
+        const bytes = await downloadCinematicClip(url, config.hosts);
         return storeReelArtifact({ profileId: job.profile_id, jobId: job.id, name: `scene-${index}.mp4`, body: bytes, contentType: "video/mp4", token: env.BLOB_READ_WRITE_TOKEN });
       },
     } : undefined,

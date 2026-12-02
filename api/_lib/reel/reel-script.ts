@@ -1,6 +1,7 @@
 import { estimateTerraCostUsd } from "../openai-text.js";
 import { openAiErrorDetail } from "./openai-access.js";
 import { countWords, DEFAULT_REEL_DURATION, scriptTargets, SPOKEN_WORDS_PER_SECOND, type ReelDurationPolicy } from "./reel-duration.js";
+import { REEL_MOTION_KINDS, validMotionDirection, type ReelMotionDirection } from "./reel-motion.js";
 
 /**
  * Reel scene planner. It does NOT invent a new message: it adapts an existing, already
@@ -12,7 +13,7 @@ export const REEL_SCRIPT_MODEL = "gpt-5.6-terra";
 /** Calibrated on real gpt-4o-mini-tts Italian narration (see reel-duration.ts). */
 export const ITALIAN_WORDS_PER_SECOND = SPOKEN_WORDS_PER_SECOND;
 
-export type ReelScene = { voiceover: string; visualBrief: string };
+export type ReelScene = { voiceover: string; visualBrief: string; motion?: ReelMotionDirection | null };
 export type ReelScript = {
   title: string;
   hook: string;
@@ -59,6 +60,39 @@ const SCRIPT_SCHEMA = {
   },
 } as const;
 
+const cinematicScene = SCRIPT_SCHEMA.properties.scenes;
+const CINEMATIC_SCRIPT_SCHEMA = {
+  ...SCRIPT_SCHEMA,
+  properties: {
+    ...SCRIPT_SCHEMA.properties,
+    scenes: {
+      ...cinematicScene,
+      items: {
+        ...cinematicScene.items,
+        required: [...cinematicScene.items.required, "motion"],
+        properties: {
+          ...cinematicScene.items.properties,
+          motion: {
+            anyOf: [{ type: "null" }, {
+              type: "object",
+              additionalProperties: false,
+              required: ["kind", "at", "x", "y", "targetX", "targetY"],
+              properties: {
+                kind: { type: "string", enum: REEL_MOTION_KINDS },
+                at: { type: "number", minimum: 0.15, maximum: 0.75 },
+                x: { type: "number", minimum: 0.2, maximum: 0.8 },
+                y: { type: "number", minimum: 0.2, maximum: 0.57 },
+                targetX: { type: "number", minimum: 0.2, maximum: 0.8 },
+                targetY: { type: "number", minimum: 0.2, maximum: 0.57 },
+              },
+            }],
+          },
+        },
+      },
+    },
+  },
+} as const;
+
 function outputText(body: Record<string, unknown>) {
   if (typeof body.output_text === "string") return body.output_text;
   const output = Array.isArray(body.output) ? body.output : [];
@@ -96,12 +130,14 @@ export function unsupportedScriptClaims(script: ReelScript, source: ReelSource) 
   return [...new Set(issues)];
 }
 
-export function validateReelScript(script: ReelScript, source: ReelSource, policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds"> = DEFAULT_REEL_DURATION) {
+export function validateReelScript(script: ReelScript, source: ReelSource, policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds"> = DEFAULT_REEL_DURATION, exactScenes?: number) {
   const errors: string[] = [];
   const targets = scriptTargets(policy);
-  if (script.scenes.length < targets.minScenes || script.scenes.length > targets.maxScenes) errors.push("REEL_SCRIPT_SCENES_INVALID");
+  if (script.scenes.length < (exactScenes ?? targets.minScenes) || script.scenes.length > (exactScenes ?? targets.maxScenes)) errors.push("REEL_SCRIPT_SCENES_INVALID");
   if (script.scenes.some((scene) => scene.voiceover.trim().length < 12 || scene.voiceover.length > 260)) errors.push("REEL_SCRIPT_VOICEOVER_LENGTH");
   if (script.scenes.some((scene) => scene.visualBrief.trim().length < 30)) errors.push("REEL_SCRIPT_VISUAL_BRIEF_WEAK");
+  if (exactScenes && script.scenes.filter((scene) => validMotionDirection(scene.motion)).length < 2)
+    errors.push("REEL_SCRIPT_MOTION_MISSING");
   const words = countWords(narrationText(script));
   if (words > targets.maxWords) errors.push("REEL_SCRIPT_TOO_LONG");
   if (words < Math.floor(targets.minWords * 0.9)) errors.push("REEL_SCRIPT_TOO_SHORT");
@@ -111,12 +147,13 @@ export function validateReelScript(script: ReelScript, source: ReelSource, polic
   return errors;
 }
 
-export type ScriptRequestOptions = { policy?: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">; feedback?: string | null; cinematic?: boolean };
+export type ScriptRequestOptions = { policy?: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">; feedback?: string | null; cinematic?: boolean; exactScenes?: number };
 
 /** Length instructions sent to the model; the same numbers are enforced by validateReelScript. */
-export function scriptLengthInstructions(policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">) {
+export function scriptLengthInstructions(policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">, exactScenes?: number) {
   const targets = scriptTargets(policy);
-  return `Durata obbligatoria del Reel: ${policy.minSeconds}-${policy.maxSeconds} secondi parlati. Il voiceover complessivo (somma di tutte le scene) deve avere tra ${targets.minWords} e ${targets.maxWords} parole: conta le parole prima di rispondere. Usa da ${targets.minScenes} a ${targets.maxScenes} scene.`;
+  const shots = exactScenes ? `Usa esattamente ${exactScenes} scene. La prima occupa circa un quinto della durata e le altre hanno la stessa lunghezza. Distribuisci le parole allo stesso modo.` : `Usa da ${targets.minScenes} a ${targets.maxScenes} scene.`;
+  return `Durata obbligatoria del Reel: ${policy.minSeconds}-${policy.maxSeconds} secondi parlati. Il voiceover complessivo (somma di tutte le scene) deve avere tra ${targets.minWords} e ${targets.maxWords} parole: conta le parole prima di rispondere. ${shots}`;
 }
 
 export async function generateReelScript(input: { apiKey: string; source: ReelSource; fetcher?: typeof fetch } & ScriptRequestOptions) {
@@ -132,20 +169,21 @@ export async function generateReelScript(input: { apiKey: string; source: ReelSo
       instructions: [
         `Sei un social media manager e video editor senior italiano. Trasformi un contenuto social GIÀ SCRITTO in uno script per un Reel verticale di ${policy.minSeconds}-${policy.maxSeconds} secondi.`,
         "Apri con un gesto, una domanda precisa o una situazione riconoscibile nei primi due secondi. Costruisci un prima, una svolta e una conclusione utile, con una sola CTA. Ogni voiceover è uno o due periodi brevi, scritti per essere detti a una persona.",
-        scriptLengthInstructions(policy),
+        scriptLengthInstructions(policy, input.exactScenes),
         "Se la fonte è lunga, seleziona i punti più utili invece di comprimerli tutti: meglio meno concetti detti bene.",
         "Lingua: italiano contemporaneo parlato. Alterna frasi brevi e medie, usa punteggiatura per le pause e parole familiari. Niente premesse da presentatore, slogan generici, indicazioni di recitazione, emoji o hashtag nel voiceover.",
         "Regola critica: usa SOLO informazioni presenti nel contenuto sorgente. Non aggiungere numeri, prezzi, percentuali, risultati, recensioni, testimonianze, casi studio, nomi di clienti, esperienze personali o promesse non presenti nella fonte.",
         input.cinematic
-          ? "visualBrief: dirigi una ripresa video verticale 9:16. Per ogni scena indica soggetto, azione fisica dal primo all'ultimo fotogramma, scala del piano, movimento motivato di camera, luce e raccordo. Alterna macro, campo medio e apertura sul contesto. Mantieni materiali e trattamento della luce coerenti. Distribuisci voiceover e azione tra le scene in modo equilibrato. Nessun volto riconoscibile, logo o testo."
+          ? "visualBrief: dirigi una ripresa video verticale 9:16. In ogni scena mostra una causa e una conseguenza fisica leggibili anche a volume spento: una mano tocca un oggetto e questo risponde, un meccanismo cambia stato oppure due oggetti entrano in relazione. Specifica azione iniziale e risultato, scala dell'inquadratura, luce, posizione e raccordo. Parti subito con l'azione. Alterna macro, campo medio e contesto. Mantieni materiali e luce coerenti. Nessun volto riconoscibile, logo, scritta o schermata finta."
           : "visualBrief: dirigi una foto verticale 9:16 per scena. Alterna scala, punto di vista e soggetto, mantenendo la stessa luce e palette. Ogni immagine deve aggiungere un dettaglio al racconto. Nessun volto riconoscibile, logo o testo.",
+        input.cinematic ? "motion: in due o tre scene scegli una reazione grafica disegnata in montaggio. TOUCH sul punto del gesto, LINK fra due oggetti fisici o CONFIRM quando il processo si chiude. Usa null dove non serve. at è una frazione temporale della scena in cui succede l'azione. x/y e targetX/targetY sono posizioni normalizzate del fotogramma con origine in alto a sinistra. Per TOUCH e CONFIRM ripeti x/y nei campi target. Per LINK indica due punti separati. Indica nel visualBrief dove e quando agiscono mano e oggetti, tenendoli in quella zona al momento dell'effetto. I simboli vengono disegnati dopo, usa solo soggetti fisici nel visualBrief." : "",
         "caption: caption Instagram per il Reel (max 1200 caratteri) coerente con lo script; hashtags: massimo 5, pertinenti, senza #. coverText: titolo di copertina di massimo 6 parole.",
         "Restituisci solo JSON conforme allo schema.",
         ...(input.feedback ? [`CORREZIONE RICHIESTA: ${input.feedback}`] : []),
-      ].join("\n"),
+      ].filter(Boolean).join("\n"),
       input: JSON.stringify({ brand: { name: input.source.profileName, industry: input.source.industry, tone: input.source.tone }, source: input.source }),
-      text: { verbosity: "low", format: { type: "json_schema", name: "post_automatici_reel_script", strict: true, schema: SCRIPT_SCHEMA } },
-      max_output_tokens: 2200,
+      text: { verbosity: "low", format: { type: "json_schema", name: "post_automatici_reel_script", strict: true, schema: input.cinematic ? CINEMATIC_SCRIPT_SCHEMA : SCRIPT_SCHEMA } },
+      max_output_tokens: input.cinematic ? 2800 : 2200,
     }),
   });
   if (!response.ok) throw new Error(`OPENAI_REEL_SCRIPT_HTTP_${response.status}: ${await openAiErrorDetail(response)}`);

@@ -27,7 +27,7 @@ type RenderJobView = {
   cinematic?: boolean;
 };
 type SourceVariant = { id: string; provider: string; format: string; hook: string | null; created_at: string };
-type Engine = { ready: boolean; missing: string[]; dryRunAvailable?: boolean; cinematicQuotes?: Record<string, number> };
+type Engine = { ready: boolean; missing: string[]; dryRunAvailable?: boolean; cinematicQuotes?: Record<string, number>; cinematicProvider?: "WAVESPEED" };
 type ReelMode = "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
 
 /** Duration presets for a single Reel; "" keeps the profile default (20-40 s if not set). */
@@ -51,7 +51,8 @@ function errorMessage(code: string | null) {
   if (!code) return "Errore non specificato.";
   if (code === "REEL_CINEMATIC_SOURCE_BUSY") return "Questo contenuto ha già un Reel di un altro tipo in lavorazione.";
   if (code === "REEL_CINEMATIC_BUDGET_NOT_APPROVED" || code === "REEL_CINEMATIC_QUOTE_CHANGED") return "L'importo del Reel è cambiato. Aggiorna la pagina per vedere il nuovo tetto.";
-  if (code === "REEL_CINEMATIC_NOT_CONFIGURED" || code === "CAPABILITY_HIGGSFIELD_UNAVAILABLE") return "La generazione con clip video non è disponibile per questa attività.";
+  if (code === "REEL_CINEMATIC_MONTHLY_LIMIT") return "Hai raggiunto il limite mensile di 30 Reel in questa modalità.";
+  if (code === "REEL_CINEMATIC_NOT_CONFIGURED" || code === "REEL_CINEMATIC_CAPABILITY_UNAVAILABLE") return "La generazione con clip video non è disponibile per questa attività.";
   if (code === "REEL_CINEMATIC_CLIP_INVALID" || code === "REEL_CINEMATIC_MOTION_MISSING") return "Una clip non ha superato i controlli di formato, durata o movimento.";
   if (code.startsWith("REEL_CINEMATIC_") || code.startsWith("REEL_PROVIDER_")) return "Il servizio video non ha completato tutte le riprese.";
   if (code.startsWith("AI_BUDGET") || code.includes("BUDGET")) return "Budget AI dell'attività esaurito: aumenta il limite o attendi il mese successivo.";
@@ -175,7 +176,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       </label>
       <label>Tipo
         <select value={reelKind} onChange={(event) => setSelectedMode(event.target.value as ReelMode)} disabled={!engine?.ready || busy}>
-          <option value="CINEMATIC" disabled={!defaultCinematicDuration}>Cinematografico · clip video{defaultCinematicDuration ? "" : " (da attivare)"}</option>
+          <option value="CINEMATIC" disabled={!defaultCinematicDuration}>{engine?.cinematicProvider === "WAVESPEED" ? "Cinematografico AI · fino a 30 s" : "Cinematografico · clip video"}{defaultCinematicDuration ? "" : " (da attivare)"}</option>
           <option value="REEL_FACELESS">Fotografico · immagini e voce</option>
           <option value="REEL_AVATAR" disabled={!avatarReady || !engine?.dryRunAvailable}>Con il mio avatar · anteprima simulata{avatarReady ? "" : " (configura l'avatar)"}</option>
         </select>

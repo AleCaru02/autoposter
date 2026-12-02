@@ -20,8 +20,8 @@ import { createAvatarReelRuntime } from "./_lib/avatar/avatar-runtime.js";
 import { activeConsent, getSetup, listAssets } from "./_lib/avatar/identity-store.js";
 import { identityStorageConfigured } from "./_lib/avatar/identity-storage.js";
 import { avatarProviderReadiness } from "./_lib/avatar/avatar-provider.js";
-import { authorizeCinematicQuote, cinematicConfig, cinematicMaxUsd } from "./_lib/reel/reel-cinematic.js";
-import { normalizeDurationPolicy, scriptTargets } from "./_lib/reel/reel-duration.js";
+import { authorizeCinematicQuote, cinematicCapability, cinematicConfig, cinematicMaxUsd, cinematicShotCount } from "./_lib/reel/reel-cinematic.js";
+import { normalizeDurationPolicy } from "./_lib/reel/reel-duration.js";
 import { EntitlementUsageService } from "./_lib/entitlement-usage.js";
 import { ActivityBudgetEngine } from "./_lib/activity-budget.js";
 
@@ -90,6 +90,9 @@ export async function avatarEnqueueBlock(sql: ReturnType<typeof neon>, profileId
 async function runJob(job: RenderJob, deadlineAt: number): Promise<RunOutcome> {
   const sql = neon(process.env.DATABASE_URL!);
   try {
+    if (job.cinematic && ["SCRIPT", "VOICE", "VISUALS"].includes(job.step)
+        && !cinematicConfig(process.env, job.cinematic.provider ?? "KLING"))
+      throw new ReelPipelineError("REEL_CINEMATIC_NOT_CONFIGURED", false);
     const deps = job.dry_run
       ? createDryRunReelRuntime({ DATABASE_URL: process.env.DATABASE_URL, BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN })
       : createReelRuntime(process.env);
@@ -235,12 +238,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!process.env.DATABASE_URL) return res.status(200).json({ engine: { ready: false, missing: readiness.missing }, jobs: [] });
       const jobs = await listRenderJobs(neon(process.env.DATABASE_URL), profileId);
       const cinematic = cinematicConfig(process.env);
-      const entitled = cinematic && await new EntitlementUsageService(process.env.DATABASE_URL).canUseCapability(profileId, "visual.higgsfield.api");
-      const cinematicQuotes = cinematic && entitled?.allowed ? Object.fromEntries([[15, 30], [20, 40], [30, 60]].flatMap(([minSeconds, maxSeconds]) => {
-        const cap = cinematicMaxUsd({ minSeconds, maxSeconds, source: "CONTENT" }, cinematic.rateUsd);
-        return cap <= cinematic.maxUsd ? [[`${minSeconds}-${maxSeconds}`, cap]] : [];
+      const provider = cinematic && "provider" in cinematic ? cinematic.provider : undefined;
+      const entitlement = new EntitlementUsageService(process.env.DATABASE_URL);
+      const entitled = cinematic && (await entitlement.canUseCapability(profileId, cinematicCapability(provider), provider ? cinematicShotCount({ minSeconds: 15, maxSeconds: 30, source: "CONTENT" }, provider) : 1)).allowed;
+      const hasJobs = provider !== "WAVESPEED" || (await entitlement.canUseCapability(profileId, "video.reel.budget.script")).allowed;
+      const durations = provider === "WAVESPEED" ? [[15, 30]] : [[15, 30], [20, 40], [30, 60]];
+      const cinematicQuotes = cinematic && entitled && hasJobs ? Object.fromEntries(durations.flatMap(([minSeconds, maxSeconds]) => {
+        const cap = cinematicMaxUsd({ minSeconds, maxSeconds, source: "CONTENT" }, cinematic.rateUsd, provider);
+        return cap <= cinematic.maxUsd + 1e-9 ? [[`${minSeconds}-${maxSeconds}`, cap]] : [];
       })) : {};
-      return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed(), cinematicQuotes }, jobs });
+      return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed(), cinematicQuotes, cinematicProvider: provider }, jobs });
     }
 
     if (path === "enqueue") {
@@ -260,10 +267,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (cinematic) {
         const policy = normalizeDurationPolicy(req.body.duration, "CONTENT")!;
         const databaseUrl = process.env.DATABASE_URL!;
-        const allowed = await new EntitlementUsageService(databaseUrl).canUseCapability(profileId, "visual.higgsfield.api", scriptTargets(policy).maxScenes);
-        if (!allowed.allowed) return res.status(409).json({ error: "CAPABILITY_HIGGSFIELD_UNAVAILABLE" });
+        const entitlement = new EntitlementUsageService(databaseUrl);
+        const allowed = await entitlement.canUseCapability(profileId, cinematicCapability(cinematic.provider), cinematicShotCount(policy, cinematic.provider));
+        if (!allowed.allowed) return res.status(409).json({ error: "REEL_CINEMATIC_CAPABILITY_UNAVAILABLE" });
+        if (cinematic.provider === "WAVESPEED" && !(await entitlement.canUseCapability(profileId, "video.reel.budget.script")).allowed)
+          return res.status(409).json({ error: "REEL_CINEMATIC_MONTHLY_LIMIT" });
         const funding = await new ActivityBudgetEngine(databaseUrl).preflight({
-          profileId, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: cinematic.capUsd, costBucket: "HIGGSFIELD",
+          profileId, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: cinematic.capUsd, costBucket: cinematic.provider === "WAVESPEED" ? "OTHER_AI" : "HIGGSFIELD",
         });
         if (!funding.allowed) return res.status(409).json({ error: funding.reason ?? "AI_BUDGET_HARD_STOP" });
       }

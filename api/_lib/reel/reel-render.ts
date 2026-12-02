@@ -1,5 +1,6 @@
 import { REEL_HEIGHT, REEL_WIDTH } from "./reel-captions.js";
 import { runMediaBinary } from "./media-binaries.js";
+import type { ReelMotionOverlay } from "./reel-motion.js";
 
 /**
  * Deterministic assembly of video shots or editorial stills,
@@ -12,6 +13,7 @@ export type ReelCaptionInput = { pngPath: string; start: number; end: number };
 export type ReelRenderInput = {
   scenes: ReelSceneInput[];
   captions: ReelCaptionInput[];
+  motion?: ReelMotionOverlay[];
   audioPath: string;
   outputPath: string;
   fps?: number;
@@ -38,6 +40,10 @@ export function validateReelRenderInput(input: ReelRenderInput) {
   if (total < REEL_MIN_SECONDS || total > REEL_MAX_SECONDS) throw new Error("REEL_DURATION_INVALID");
   if (input.captions.length > 80) throw new Error("REEL_CAPTIONS_INVALID");
   if (input.captions.some((caption) => !(caption.end > caption.start) || caption.start < 0 || caption.end > total + 0.5)) throw new Error("REEL_CAPTION_TIMING_INVALID");
+  if ((input.motion?.length ?? 0) > 3 || input.motion?.some((overlay) => !Number.isInteger(overlay.frames) || overlay.frames < 1
+      || overlay.frames > 60 || !Number.isInteger(overlay.x) || !Number.isInteger(overlay.y) || !Number.isFinite(overlay.start)
+      || overlay.start < 0 || overlay.start + overlay.frames / (input.fps ?? REEL_FPS) > total + 0.1))
+    throw new Error("REEL_MOTION_TIMING_INVALID");
 }
 
 export function buildReelFfmpegArgs(input: ReelRenderInput): string[] {
@@ -51,6 +57,8 @@ export function buildReelFfmpegArgs(input: ReelRenderInput): string[] {
   args.push("-i", input.audioPath);
   const captionBase = audioIndex + 1;
   for (const caption of input.captions) args.push("-i", caption.pngPath);
+  const motionBase = captionBase + input.captions.length;
+  for (const effect of input.motion ?? []) args.push("-framerate", String(fps), "-start_number", "0", "-i", effect.pngPattern);
 
   const filters: string[] = [];
   input.scenes.forEach((scene, index) => {
@@ -63,6 +71,13 @@ export function buildReelFfmpegArgs(input: ReelRenderInput): string[] {
   });
   filters.push(`${input.scenes.map((_, index) => `[v${index}]`).join("")}concat=n=${input.scenes.length}:v=1:a=0[base0]`);
   let last = "base0";
+  for (const [index, effect] of (input.motion ?? []).entries()) {
+    const next = `motion${index}`;
+    const end = effect.start + effect.frames / fps;
+    filters.push(`[${motionBase + index}:v]format=rgba,setpts=PTS-STARTPTS+${seconds(effect.start)}/TB[effect${index}]`);
+    filters.push(`[${last}][effect${index}]overlay=${effect.x}:${effect.y}:eof_action=pass:repeatlast=0:enable='gte(t,${seconds(effect.start)})*lt(t,${seconds(end)})'[${next}]`);
+    last = next;
+  }
   input.captions.forEach((caption, index) => {
     const next = `cap${index}`;
     filters.push(`[${last}][${captionBase + index}:v]overlay=0:0:enable='between(t,${seconds(caption.start)},${seconds(caption.end)})'[${next}]`);
