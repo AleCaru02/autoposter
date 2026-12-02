@@ -63,6 +63,7 @@ jobs:
       - { name: Meta Reel preflight and no external writes, run: "npx tsx tests/meta-reels-publisher.test.ts" }
       - { name: Weekly autonomous Reel pilot and QA approval policy, run: "npx tsx tests/reel-automatic-pilot.test.ts" }
       - { name: Reel pipeline resumable steps cost and anti-fabrication, run: "npm run test:reel-pipeline" }
+      - { name: Reel voice safe network recovery, run: "npx tsx tests/reel-voice-transport.test.ts" }
       - { name: Vercel render route fail-closed contract, run: "npm run test:vercel-render-route" }
       - { name: Reel studio UI real state and mobile contract, run: "npm run test:reel-studio-ui" }
       - { name: Preview-only Neon endpoint isolation, run: "npm run test:neon-endpoints" }

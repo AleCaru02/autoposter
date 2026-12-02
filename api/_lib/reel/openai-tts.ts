@@ -15,6 +15,13 @@ export const TTS_RATES = Object.freeze({ textInputPerMillion: 0.6, audioOutputPe
 export const TTS_ESTIMATED_USD_PER_MINUTE = (TTS_RATES.audioTokensPerMinute * TTS_RATES.audioOutputPerMillion) / 1_000_000;
 export const TTS_COST_BASIS = "OFFICIAL_RATES_ESTIMATED_TOKENS_FROM_DURATION";
 
+const PRE_CONNECTION_ERRORS = new Set(["EAI_AGAIN", "ENOTFOUND", "ECONNREFUSED", "UND_ERR_CONNECT_TIMEOUT"]);
+
+function failedBeforeConnection(error: unknown) {
+  const cause = error instanceof Error ? error.cause : null;
+  return Boolean(cause && typeof cause === "object" && "code" in cause && PRE_CONNECTION_ERRORS.has(String(cause.code)));
+}
+
 export function estimateTtsCostUsd(seconds: number, characters = 0) {
   const audio = (Math.max(seconds, 0) / 60) * TTS_ESTIMATED_USD_PER_MINUTE;
   const text = (Math.ceil(Math.max(characters, 0) / 4) * TTS_RATES.textInputPerMillion) / 1_000_000;
@@ -24,9 +31,11 @@ export function estimateTtsCostUsd(seconds: number, characters = 0) {
 export async function synthesizeNarration(input: { apiKey: string; text: string; tone?: string | null; fetcher?: typeof fetch }) {
   const text = input.text.replace(/\s+/g, " ").trim();
   if (text.length < 20 || text.length > 4000) throw new Error("REEL_TTS_INPUT_INVALID");
-  const response = await (input.fetcher ?? fetch)("https://api.openai.com/v1/audio/speech", {
+  const request = () => (input.fetcher ?? fetch)("https://api.openai.com/v1/audio/speech", {
     method: "POST",
     headers: { authorization: `Bearer ${input.apiKey}`, "content-type": "application/json" },
+    redirect: "error",
+    signal: AbortSignal.timeout(90_000),
     body: JSON.stringify({
       model: REEL_TTS_MODEL,
       voice: REEL_TTS_VOICE,
@@ -35,8 +44,20 @@ export async function synthesizeNarration(input: { apiKey: string; text: string;
       response_format: "mp3",
     }),
   });
+  let response: Response;
+  try {
+    response = await request();
+  } catch (error) {
+    if (!failedBeforeConnection(error)) throw new Error("OPENAI_TTS_TRANSPORT_UNCERTAIN");
+    // Retry once only when the connection itself failed, before the request could be sent.
+    try { response = await request(); }
+    catch (retryError) {
+      throw new Error(failedBeforeConnection(retryError) ? "OPENAI_TTS_CONNECT_FAILED" : "OPENAI_TTS_TRANSPORT_UNCERTAIN");
+    }
+  }
   if (!response.ok) throw new Error(`OPENAI_TTS_HTTP_${response.status}: ${await openAiErrorDetail(response)}`);
-  const audio = new Uint8Array(await response.arrayBuffer());
+  const buffer = await response.arrayBuffer().catch(() => { throw new Error("OPENAI_TTS_TRANSPORT_UNCERTAIN"); });
+  const audio = new Uint8Array(buffer);
   if (audio.byteLength < 2_000) throw new Error("OPENAI_TTS_EMPTY_AUDIO");
   return { audio, mimeType: "audio/mpeg" as const, model: REEL_TTS_MODEL, voice: REEL_TTS_VOICE, requestId: response.headers.get("x-request-id") };
 }

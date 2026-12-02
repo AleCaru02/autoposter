@@ -53,7 +53,10 @@ function errorMessage(code: string | null) {
   if (code === "REEL_TECHNICAL_QA_FAILED") return "Il video non ha superato il controllo tecnico (formato, audio o durata).";
   if (code === "REEL_VOICE_TOO_LONG") return "La voce supera la durata massima scelta: il Reel è stato fermato prima di generare le immagini.";
   if (code === "REEL_VOICE_TOO_SHORT") return "La voce è più corta della durata minima scelta: il Reel è stato fermato prima di generare le immagini.";
-  if (code.startsWith("OPENAI_")) return "OpenAI non ha risposto correttamente. Il sistema riprova automaticamente.";
+  if (code === "OPENAI_TTS_CONNECT_FAILED") return "Non è stato possibile connettersi al servizio voce.";
+  if (code === "OPENAI_TTS_TRANSPORT_UNCERTAIN") return "La connessione al servizio voce si è interrotta. Il passaggio è stato fermato per evitare un doppio addebito.";
+  if (code === "REEL_STORAGE_UPLOAD_FAILED") return "Il salvataggio del materiale video è fallito. Il passaggio AI non viene ripetuto automaticamente.";
+  if (code.startsWith("OPENAI_")) return "OpenAI non ha completato il passaggio.";
   if (code === "IDENTITY_CONSENT_REQUIRED" || code === "IDENTITY_CONSENT_REVOKED") return "Consenso all'uso di volto e voce assente o revocato: il Reel con avatar è stato fermato.";
   if (code === "AVATAR_TRAINING_VIDEO_MISSING") return "Carica e verifica il video di addestramento nella sezione Avatar.";
   if (code === "AVATAR_PROVIDER_NOT_ENABLED" || code === "AVATAR_NOT_READY") return "Il provider avatar non è ancora attivo: serve la tua autorizzazione separata.";

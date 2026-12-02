@@ -76,7 +76,7 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
     if (reservation.status === "DENIED") throw new ReelPipelineError(`CAPABILITY_${reservation.code}`, false);
     if (reservation.status === "COMPLETED") return { value: input.decode(reservation.cached), costUsd: 0 };
     if (reservation.status === "IN_PROGRESS") throw new ReelPipelineError("REEL_STEP_IN_PROGRESS", true);
-    if (reservation.status === "RELEASED") throw new ReelPipelineError("REEL_STEP_PREVIOUSLY_RELEASED", false);
+    if (reservation.status === "RELEASED") throw new ReelPipelineError(reservation.failureCode, false);
     const eventId = reservation.eventId;
     const preflight = await budget.preflight({ profileId: job.profile_id, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: input.estimatedUsd, costBucket: "OTHER_AI" });
     if (!preflight.allowed) {
@@ -89,13 +89,15 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
       await meter.release(eventId, error instanceof Error ? error.message : "PROVIDER_COST_BUDGET_REACHED");
       throw new ReelPipelineError("PROVIDER_COST_BUDGET_REACHED", false);
     }
-    // From here the provider may bill: failures commit nothing but keep the reservation auditable.
+    // Once the call may have reached the provider, never repeat a released step automatically.
     let result: Awaited<ReturnType<typeof input.run>>;
     try {
       result = await input.run();
     } catch (error) {
-      await meter.release(eventId, error instanceof Error ? error.message : "PROVIDER_FAILED");
-      throw error;
+      const reason = error instanceof ReelPipelineError ? error.code : error instanceof Error ? error.message.split(":", 1)[0] : "";
+      const failureCode = /^[A-Z][A-Z0-9_]{3,119}$/.test(reason) ? reason : "REEL_PAID_STEP_FAILED";
+      await meter.release(eventId, failureCode);
+      throw new ReelPipelineError(failureCode, false);
     }
     await meter.persistUsage(job.profile_id, eventId, result.usage);
     await meter.commit(eventId, input.encode(result.value));
