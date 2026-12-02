@@ -175,6 +175,10 @@ try {
   await assert.rejects(assertCinematicMotion(frozenPath, 4), /REEL_CINEMATIC_MOTION_MISSING/);
   const storyboard = structuredClone(script);
   storyboard.continuity = "Porta in noce, una valigia verde e luce ambrata dall'interno";
+  storyboard.direction = {
+    editorial: { objective: "Educare", pillar: "Ospitalità", angle: null, intent: null, cta: script.cta },
+    brand: { profileType: "PERSONAL_BRAND", palette: ["#184633", "#d9a64c"], accent: "#184633", fonts: [], visualStyle: null },
+  };
   storyboard.scenes[0].motion = { kind: "TOUCH", at: 0.35, x: 0.43, y: 0.42, targetX: 0.43, targetY: 0.42 };
   storyboard.scenes[1].motion = { kind: "LINK", at: 0.3, x: 0.28, y: 0.33, targetX: 0.67, targetY: 0.48 };
   storyboard.scenes[3].motion = { kind: "CONFIRM", at: 0.4, x: 0.54, y: 0.5, targetX: 0.54, targetY: 0.5 };
@@ -186,6 +190,8 @@ try {
   const cinematicDeps: ReelDeps = { ...deps, generateSceneImage: async () => { throw new Error("unexpected still"); }, cinematic: {
     async submit({ prompt, seconds }) {
       assert.match(prompt, /vertical 9:16/);
+      assert.match(prompt, /#184633, #d9a64c/);
+      assert.match(prompt, /orient the working end toward the contact point/);
       clipPrompts.push(prompt);
       submitted.push(seconds);
       return `request-${submitted.length}`;

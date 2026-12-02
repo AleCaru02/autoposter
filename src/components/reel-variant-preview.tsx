@@ -3,13 +3,19 @@ import { neonClient } from "../lib/neon-client";
 import { ReelVideo } from "../lib/private-media";
 
 /** Video preview for REEL variants in Revisioni. Reads only the profile's own VIDEO asset through RLS. */
-export function ReelVariantPreview({ profileId, contentId, posterUrl }: { profileId: string; contentId: string; posterUrl?: string | null }) {
+export function ReelVariantPreview({ profileId, contentId, videoAssetId, posterUrl, onPlaybackComplete }: { profileId: string; contentId: string; videoAssetId: string | null; posterUrl?: string | null; onPlaybackComplete?: () => void }) {
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [state, setState] = useState<"LOADING" | "READY" | "MISSING">("LOADING");
   useEffect(() => {
+    if (!videoAssetId) {
+      setVideoUrl(null);
+      setState("MISSING");
+      return;
+    }
     let cancelled = false;
+    setVideoUrl(null);
     setState("LOADING");
-    void neonClient.from("assets").select("storage_url,quality_status,created_at").eq("profile_id", profileId).eq("content_id", contentId).eq("kind", "VIDEO").order("created_at", { ascending: false }).limit(1)
+    void neonClient.from("assets").select("storage_url").eq("id", videoAssetId).eq("profile_id", profileId).eq("content_id", contentId).eq("kind", "VIDEO").limit(1)
       .then((result) => {
         if (cancelled) return;
         const row = (result.data ?? [])[0] as { storage_url?: string } | undefined;
@@ -17,8 +23,17 @@ export function ReelVariantPreview({ profileId, contentId, posterUrl }: { profil
         setState(row?.storage_url ? "READY" : "MISSING");
       });
     return () => { cancelled = true; };
-  }, [profileId, contentId]);
+  }, [profileId, contentId, videoAssetId]);
   if (state === "LOADING") return <div className="no-image-state">Caricamento anteprima video…</div>;
   if (!videoUrl) return <div className="no-image-state">Video del Reel non trovato: rigeneralo dalla pagina Contenuti.</div>;
-  return <figure className="approval-image"><ReelVideo profileId={profileId} src={videoUrl} poster={posterUrl ?? null} style={{ width: "100%", maxWidth: 320, aspectRatio: "9 / 16", borderRadius: 14, background: "#111713" }} /><figcaption>Reel 9:16 · MP4 H.264/AAC con sottotitoli{videoUrl.startsWith("private:") ? " · archivio privato" : ""}</figcaption></figure>;
+  return <figure className="approval-image">
+    <ReelVideo profileId={profileId} src={videoUrl} poster={posterUrl ?? null}
+      style={{ width: "100%", maxWidth: 320, aspectRatio: "9 / 16", borderRadius: 14, background: "#111713" }}
+      onEnded={({ currentTarget: video }) => {
+        let watched = 0;
+        for (let i = 0; i < video.played.length; i++) watched += video.played.end(i) - video.played.start(i);
+        if (Number.isFinite(video.duration) && watched >= video.duration - 0.4 && !video.muted && video.volume > 0) onPlaybackComplete?.();
+      }} />
+    <figcaption>Reel 9:16 · MP4 H.264/AAC con sottotitoli{videoUrl.startsWith("private:") ? " · archivio privato" : ""}</figcaption>
+  </figure>;
 }

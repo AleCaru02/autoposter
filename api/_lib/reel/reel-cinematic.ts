@@ -67,13 +67,15 @@ export function cinematicClipSeconds(seconds: number) {
   return rounded;
 }
 
-export function cinematicClipPrompt(brief: string, previousBrief: string | undefined, first: boolean, continuity?: string) {
+export function cinematicClipPrompt(brief: string, previousBrief: string | undefined, first: boolean, continuity?: string, palette: readonly string[] = []) {
   const sharedLook = continuity?.trim().slice(0, 320);
   return [
     "Live-action editorial B-roll, vertical 9:16. Natural physical motion and believable lighting. Keep the principal action inside the central frame.",
     sharedLook ? `Shared visual continuity across all shots: ${sharedLook}` : "",
+    palette.length ? `Use these brand colors as suitable scenic accents or wardrobe details: ${palette.join(", ")}. Keep materials and lighting believable.` : "",
     first ? "Start on a visible action in the first frame; open on a tactile detail or an arresting reveal." : "Start in motion; end on a clear shape or direction that can cut into the next shot.",
     "Show a visible gesture and its consequence. A physical action changes an object, the scene or the light. Keep the interaction point unobstructed. Show subject movement, depth and parallax with a motivated camera move. No slideshow, text, watermark, recognisable faces or logos.",
+    "Keep hands and garments anatomically consistent. Show a single mechanically correct action: hold tools by their handles, orient the working end toward the contact point, and preserve clean silhouettes and the same props before, during and after contact. Never add floating pieces, extra limbs or accessories.",
     previousBrief ? `Previous shot for matching only: ${previousBrief.slice(0, 360)}. Continue from its final physical state. Match recurring objects, lighting and materials from a new viewpoint.` : "",
     `Shot to generate: ${brief.slice(0, 950)}`,
   ].filter(Boolean).join("\n");

@@ -14,11 +14,28 @@ export const REEL_SCRIPT_MODEL = "gpt-5.6-terra";
 export const ITALIAN_WORDS_PER_SECOND = SPOKEN_WORDS_PER_SECOND;
 
 export type ReelScene = { voiceover: string; visualBrief: string; motion?: ReelMotionDirection | null };
+export type ReelCreativeDirection = {
+  editorial: {
+    objective: string | null;
+    pillar: string | null;
+    angle: string | null;
+    intent: string | null;
+    cta: string | null;
+  };
+  brand: {
+    profileType: "BUSINESS" | "PERSONAL_BRAND";
+    palette: string[];
+    accent: string | null;
+    fonts: string[];
+    visualStyle: string | null;
+  };
+};
 export type ReelScript = {
   title: string;
   hook: string;
   scenes: ReelScene[];
   continuity?: string;
+  direction?: ReelCreativeDirection;
   cta: string;
   caption: string;
   hashtags: string[];
@@ -34,6 +51,7 @@ export type ReelSource = {
   cta: string | null;
   visualBrief: string | null;
   confirmedFacts?: string[];
+  direction?: ReelCreativeDirection;
 };
 
 const SCRIPT_SCHEMA = {
@@ -146,6 +164,8 @@ export function validateReelScript(script: ReelScript, source: ReelSource, polic
   if (words < Math.floor(targets.minWords * 0.9)) errors.push("REEL_SCRIPT_TOO_SHORT");
   if (!script.hook.trim() || script.hook.length > 90) errors.push("REEL_SCRIPT_HOOK_INVALID");
   if (script.caption.length > 2200) errors.push("REEL_SCRIPT_CAPTION_TOO_LONG");
+  const editorialCta = source.direction?.editorial.cta;
+  if (editorialCta != null && script.cta.trim() !== editorialCta) errors.push("REEL_SCRIPT_EDITORIAL_CTA");
   errors.push(...unsupportedScriptClaims(script, source));
   return errors;
 }
@@ -171,11 +191,14 @@ export async function generateReelScript(input: { apiKey: string; source: ReelSo
       reasoning: { effort: "low" },
       instructions: [
         `Sei un social media manager e video editor senior italiano. Trasformi un contenuto social GIÀ SCRITTO in uno script per un Reel verticale di ${policy.minSeconds}-${policy.maxSeconds} secondi.`,
-        "Apri con un gesto, una domanda precisa o una situazione riconoscibile nei primi due secondi. Costruisci un prima, una svolta e una conclusione utile, con una sola CTA. Ogni voiceover è uno o due periodi brevi, scritti per essere detti a una persona.",
+        "Apri con un gesto, una domanda precisa o una situazione riconoscibile nei primi due secondi. Adatta il contenuto sorgente in un racconto con una svolta e una conclusione. Ogni voiceover è uno o due periodi brevi, scritti per essere detti a una persona.",
+        "Rispetta tema, obiettivo, pilastro, taglio e intento editoriali del contenuto di partenza. Conserva la CTA editoriale esatta nel campo cta quando è indicata; se è una stringa vuota chiudi senza invito all'azione. Non sostituire l'argomento con un altro per inserire il marchio.",
+        "Usa il nome del profilo nella sua forma esatta soltanto se pertinente al racconto. Non inventare nomi, clienti, loghi o persone che rappresentino il profilo. Applica la palette e lo stile del profilo quando il soggetto lo permette, con accenti leggibili nei dettagli e nel montaggio.",
         scriptLengthInstructions(policy, input.exactScenes),
         input.fixedDurationSeconds ? `Il montaggio dura esattamente ${input.fixedDurationSeconds} secondi. Punta alla parte alta dell'intervallo di parole per una lettura naturale di 27–29 secondi. Lascia il finale per un invito breve, accompagnato da un'azione che continua durante la pausa.` : "",
         "Se la fonte è lunga, seleziona i punti più utili invece di comprimerli tutti: meglio meno concetti detti bene.",
         "Lingua: italiano contemporaneo parlato. Alterna frasi brevi e medie, usa punteggiatura per le pause e parole familiari. Niente premesse da presentatore, slogan generici, indicazioni di recitazione, emoji o hashtag nel voiceover.",
+        "Ogni visualBrief deve indicare come il gesto funziona nella realtà: orientamento e punto di contatto degli oggetti, anatomia, vestiti continui e posizione della mano prima e dopo l'azione. Se il gesto è complesso, mostrane un solo passaggio leggibile per scena.",
         "Regola critica: usa SOLO informazioni presenti nel contenuto sorgente. Non aggiungere numeri, prezzi, percentuali, risultati, recensioni, testimonianze, casi studio, nomi di clienti, esperienze personali o promesse non presenti nella fonte.",
         input.cinematic ? "continuity: in massimo 320 caratteri descrivi la stessa ambientazione, gli oggetti ricorrenti e i materiali, il colore e la direzione della luce che tutte le riprese devono condividere. Usa dettagli fisici riconoscibili. Le scene formano una sequenza: il risultato di una ripresa prepara l'azione della successiva." : "",
         input.cinematic
@@ -186,7 +209,11 @@ export async function generateReelScript(input: { apiKey: string; source: ReelSo
         "Restituisci solo JSON conforme allo schema.",
         ...(input.feedback ? [`CORREZIONE RICHIESTA: ${input.feedback}`] : []),
       ].filter(Boolean).join("\n"),
-      input: JSON.stringify({ brand: { name: input.source.profileName, industry: input.source.industry, tone: input.source.tone }, source: input.source }),
+      input: JSON.stringify({
+        brand: { name: input.source.profileName, industry: input.source.industry, tone: input.source.tone, ...input.source.direction?.brand },
+        editorial: input.source.direction?.editorial,
+        source: input.source,
+      }),
       text: { verbosity: "low", format: { type: "json_schema", name: "post_automatici_reel_script", strict: true, schema: input.cinematic ? CINEMATIC_SCRIPT_SCHEMA : SCRIPT_SCHEMA } },
       max_output_tokens: input.cinematic ? 2800 : 2200,
     }),

@@ -7,7 +7,7 @@ import { loadEditorialProfile, loadProfileBrandContext } from "../personal-brand
 import { CapabilityMeter } from "./capability-meter.js";
 import { generateReelScript } from "./reel-script.js";
 import { synthesizeNarration } from "./openai-tts.js";
-import { synthesizeRealtimeNarration } from "./openai-realtime-voice.js";
+import { reelUsesRealtimeVoice, synthesizeRealtimeNarration } from "./openai-realtime-voice.js";
 import { fetchArtifact, storeReelArtifact } from "./reel-storage.js";
 import { finalizeRenderJob, saveRenderStep } from "./render-jobs.js";
 import { ReelPipelineError, type Metered, type ReelContext, type ReelDeps, type RenderJob } from "./reel-pipeline.js";
@@ -58,16 +58,19 @@ export async function loadReelContext(sql: ReturnType<typeof neon>, job: RenderJ
   if (!job.source_variant_id) throw new ReelPipelineError("REEL_SOURCE_NOT_ELIGIBLE", false);
   const rows = await sql`
     select variant.content_id::text as content_id, variant.provider, variant.hook, variant.caption, variant.cta, variant.visual_brief,
-           item.topic, item.objective
+           item.topic, item.objective, item.pillar, item.title, item.editorial_cta,
+           item.decision_record->>'intent' as editorial_intent
     from public.content_variants variant
     join public.content_items item on item.id=variant.content_id and item.profile_id=variant.profile_id
     where variant.id=${job.source_variant_id}::uuid and variant.profile_id=${job.profile_id}::uuid
-    limit 1` as unknown as Array<{ content_id: string; provider: string; hook: string | null; caption: string | null; cta: string | null; visual_brief: string | null; topic: string; objective: string | null }>;
+    limit 1` as unknown as Array<{ content_id: string; provider: string; hook: string | null; caption: string | null; cta: string | null; visual_brief: string | null; topic: string; objective: string | null; pillar: string | null; title: string | null; editorial_cta: string | null; editorial_intent: string | null }>;
   const row = rows[0];
   if (!row) throw new ReelPipelineError("REEL_SOURCE_NOT_ELIGIBLE", false);
   const profile = await loadEditorialProfile(sql, job.profile_id, null);
   const brand = await loadProfileBrandContext(sql, profile);
-  const visual = normalizeBrandVisualIdentity(brand.visualIdentity);
+  const visual = normalizeBrandVisualIdentity(brand.visualIdentity, profile.industry);
+  const plannedCta = row.editorial_cta?.trim();
+  const editorialCta = plannedCta?.toUpperCase() === "NONE" ? "" : plannedCta || row.cta?.trim() || "";
   return {
     contentId: row.content_id,
     provider: row.provider === "FACEBOOK" ? "FACEBOOK" : "INSTAGRAM",
@@ -82,6 +85,16 @@ export async function loadReelContext(sql: ReturnType<typeof neon>, job: RenderJ
       cta: row.cta,
       visualBrief: row.visual_brief,
       confirmedFacts: [brand.brand.description, brand.brand.userContext, brand.brand.location, brand.brand.serviceArea].filter((value): value is string => Boolean(value)),
+      direction: {
+        editorial: { objective: row.objective, pillar: row.pillar, angle: row.title, intent: row.editorial_intent, cta: editorialCta },
+        brand: {
+          profileType: profile.profile_type,
+          palette: visual.colors,
+          accent: visual.colors[0] ?? visual.activeSocialPalette.primary,
+          fonts: visual.fonts,
+          visualStyle: visual.visualStyle,
+        },
+      },
     },
   };
 }
@@ -174,6 +187,7 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
       }
       const { profile, brand } = await profileContext(job.profile_id);
       const visual = normalizeBrandVisualIdentity(brand.visualIdentity);
+      const direction = (job.artifacts.script?.direction ?? context.source.direction)?.brand;
       try {
         await imageMeter.markProviderStarted(eventId);
       } catch (error) {
@@ -186,10 +200,13 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
           env: { OPENAI_API_KEY: apiKey }, budget: preflight, importance: "STANDARD",
           profileName: profile.name, profileType: profile.profile_type === "PERSONAL_BRAND" ? "PERSONAL_BRAND" : "BUSINESS",
           industry: profile.industry, tone: brand.brand.tone,
-          brandColors: [visual.activeSocialPalette.primary, visual.activeSocialPalette.secondary, visual.activeSocialPalette.accent, visual.activeSocialPalette.neutral],
-          brandFonts: visual.fonts, brandVisualStyle: visual.visualStyle,
+          brandColors: direction?.palette.length ? direction.palette : [
+            direction?.accent ?? visual.activeSocialPalette.primary,
+            visual.activeSocialPalette.secondary, visual.activeSocialPalette.accent, visual.activeSocialPalette.neutral,
+          ],
+          brandFonts: direction?.fonts ?? visual.fonts, brandVisualStyle: direction?.visualStyle ?? visual.visualStyle,
           provider: context.provider, format: "STORY", visualBrief, caption: voiceover,
-          additionalDirection: "Fotogramma di un Reel verticale 9:16: nessun testo nell'immagine, soggetto al centro, lascia libera la fascia centrale-bassa per i sottotitoli.",
+          additionalDirection: "Fotogramma di un Reel verticale 9:16. Nessun testo nell'immagine. Lascia libera la fascia centrale-bassa per i sottotitoli. Mostra correttamente anatomia, vestiti, impugnatura e orientamento degli oggetti a contatto.",
           typography: null,
         });
       } catch (error) {
@@ -234,7 +251,7 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
       },
     } : undefined,
     async synthesize(text, tone) {
-      if (env.REEL_VOICE_BACKEND === "realtime") {
+      if (reelUsesRealtimeVoice(env.REEL_VOICE_BACKEND)) {
         const spoken = await synthesizeRealtimeNarration({ apiKey, text, tone, voice: env.OPENAI_REALTIME_VOICE });
         return { value: { audio: spoken.audio, model: spoken.model, voice: spoken.voice, mimeType: "audio/wav", matchedScript: spoken.matchedScript },
           usage: [{ operation: "REEL_TTS", model: spoken.model, inputTokens: spoken.usage.inputTokens, outputTokens: spoken.usage.outputTokens,

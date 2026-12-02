@@ -2,6 +2,10 @@ import WebSocket from "ws";
 import { narrationDirection } from "./openai-tts.js";
 
 export const REALTIME_NARRATION_MODEL = "gpt-realtime-2.1-mini";
+
+export function reelUsesRealtimeVoice(backend: string | undefined) {
+  return !backend || backend === "realtime";
+}
 const SAMPLE_RATE = 24_000;
 const MAX_PCM_BYTES = 100 * SAMPLE_RATE * 2;
 const MAX_OUTPUT_TOKENS = 2_100;

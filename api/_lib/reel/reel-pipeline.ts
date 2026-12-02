@@ -182,7 +182,7 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
   let script = first.value;
   let attempts = 1;
   let errors = validateReelScript(script, context.source, policy, exactScenes);
-  const canCorrect = errors.length > 0 && errors.every((code) => (REEL_SCRIPT_LENGTH_ERRORS as readonly string[]).includes(code) || code === "REEL_SCRIPT_MOTION_MISSING");
+  const canCorrect = errors.length > 0 && errors.every((code) => (REEL_SCRIPT_LENGTH_ERRORS as readonly string[]).includes(code) || code === "REEL_SCRIPT_MOTION_MISSING" || code === "REEL_SCRIPT_EDITORIAL_CTA");
   if (canCorrect) {
     // One corrective rewrite (~0,01 $) is far cheaper than paying images for a Reel that is too long.
     assertWithinJobCap({ ...job, cost_usd: job.cost_usd + cost }, REEL_COST_RESERVE_USD.script + worstRest, capUsd);
@@ -198,7 +198,7 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
   }
   if (errors.length) return stopAfterSpend(job, deps, job.artifacts, cost, new ReelPipelineError("REEL_SCRIPT_REJECTED", false, errors.join(",")));
   const lengthControl = { policy, scriptWords: countWords(narrationText(script)), scriptAttempts: attempts, scenes: script.scenes.length };
-  return { artifacts: { ...job.artifacts, script, lengthControl }, cost };
+  return { artifacts: { ...job.artifacts, script: { ...script, direction: context.source.direction }, lengthControl }, cost };
 }
 
 async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelContext, capUsd: number) {
@@ -209,7 +209,7 @@ async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelContext, ca
   if (existing?.blocked) throw new ReelPipelineError(existing.blocked.code, false, existing.blocked.message);
   if (existing) return { artifacts: job.artifacts, cost: 0 }; // resume: already paid and persisted
   assertWithinJobCap(job, REEL_COST_RESERVE_USD.voice + visualCostReserve(job, script.scenes.length, policy), capUsd);
-  const text = script.scenes.map((scene) => scene.voiceover.trim()).join("\n\n");
+  const text = narrationText(script);
   const result = await deps.metered<ReelVoiceArtifact>({
     capability: "ai.voice.tts",
     idempotencyKey: `reel-tts:v1:${job.id}`,
@@ -280,7 +280,7 @@ async function runVisuals(job: RenderJob, deps: ReelDeps, context: ReelContext, 
   return { artifacts: { ...job.artifacts, scenes: scenes.sort((a, b) => a.index - b.index) }, cost: 0 };
 }
 
-async function runCinematicVisuals(job: RenderJob, deps: ReelDeps, capUsd: number, deadlineAt: number) {
+async function runCinematicVisuals(job: RenderJob, deps: ReelDeps, context: ReelContext, capUsd: number, deadlineAt: number) {
   const provider = deps.cinematic;
   const quote = job.cinematic;
   const { script, voice } = job.artifacts;
@@ -310,7 +310,8 @@ async function runCinematicVisuals(job: RenderJob, deps: ReelDeps, capUsd: numbe
       idempotencyKey: `reel-${wavespeed ? "wavespeed" : "kling"}:v1:${job.id}:${index}`,
       estimatedUsd: quotedCostUsd,
       run: async () => {
-        const prompt = cinematicClipPrompt(script.scenes[index].visualBrief, script.scenes[index - 1]?.visualBrief, index === 0, script.continuity);
+        const palette = (script.direction ?? context.source.direction)?.brand.palette;
+        const prompt = cinematicClipPrompt(script.scenes[index].visualBrief, script.scenes[index - 1]?.visualBrief, index === 0, script.continuity, palette);
         const requestId = await provider.submit({ index, prompt, seconds: seconds[index], quote, quotedCostUsd });
         const value = { index, requestId, expiresAt: deps.now() + 40 * 60_000 };
         return { value, usage: [{ operation: wavespeed ? "REEL_WAVESPEED_CLIP" : "REEL_KLING_CLIP", model: wavespeed ? wavespeedShot(index).model : CINEMATIC_MODEL, inputTokens: null, outputTokens: null, costUsd: quotedCostUsd,
@@ -346,6 +347,7 @@ export async function assertCinematicMotion(path: string, seconds: number) {
 async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
   const { script, scenes, voice } = job.artifacts;
   if (!script || !scenes || scenes.length !== script.scenes.length || !voice) throw new ReelPipelineError("REEL_RENDER_INPUTS_MISSING", false);
+  const accent = script.direction?.brand.accent ?? context.brandAccent;
   const dir = mkdtempSync(join(tmpdir(), "reel-render-"));
   try {
     const tail = voice.tailSeconds ?? REEL_TAIL_SECONDS;
@@ -384,7 +386,7 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
     const captions = [];
     for (const [index, cue] of cues.entries()) {
       const pngPath = join(dir, `caption-${index}.png`);
-      writeFileSync(pngPath, await renderCaptionPng(cue.text, { accentColor: context.brandAccent ?? undefined }));
+      writeFileSync(pngPath, await renderCaptionPng(cue.text, { accentColor: accent ?? undefined }));
       captions.push({ pngPath, start: cue.start, end: cue.end });
     }
     const motion: ReelMotionOverlay[] = [];
@@ -398,7 +400,7 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
         const at = duration * scene.motion.at;
         const frames = Math.floor(Math.min(1.05, duration - at - 0.12) * REEL_FPS);
         if (frames < 12) continue;
-        const effect = await renderMotionFrames(scene.motion, context.brandAccent, REEL_WIDTH, REEL_HEIGHT, frames, (frame, png) => {
+        const effect = await renderMotionFrames(scene.motion, accent, REEL_WIDTH, REEL_HEIGHT, frames, (frame, png) => {
           writeFileSync(join(dir, `motion-${index}-${frame}.png`), png);
         });
         motion.push({ ...effect, pngPattern: join(dir, `motion-${index}-%d.png`), start: start + at, frames });
@@ -415,7 +417,7 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
     if (script.coverText.trim()) {
       try {
         const coverGraphic = await composeDeterministicTypography({ backgroundPngBase64: coverBytes.toString("base64"), width: 1080, height: 1920,
-          brand: context.source.profileName, headline: script.coverText, style: { layout: "BOTTOM_GRADIENT", accentColor: context.brandAccent ?? undefined } });
+          brand: context.source.profileName, headline: script.coverText, style: { layout: "BOTTOM_GRADIENT", accentColor: accent ?? undefined } });
         coverBytes = Buffer.from(coverGraphic.base64, "base64");
       } catch (error) {
         if (!(error instanceof TypographyPreflightError)) throw error;
@@ -483,7 +485,7 @@ export async function advanceRenderJob(job: RenderJob, deps: ReelDeps, options: 
     const outcome = step === "SCRIPT" ? await runScript(job, deps, context, capUsd)
       : step === "VOICE" ? await runVoice(job, deps, context, capUsd)
       : step === "VISUALS" ? job.cinematic
-        ? await runCinematicVisuals(job, deps, capUsd, options.deadlineAt)
+        ? await runCinematicVisuals(job, deps, context, capUsd, options.deadlineAt)
         : await runVisuals(job, deps, context, capUsd)
       : step === "RENDER" ? await runRender(job, deps, context)
       : runQa(job);

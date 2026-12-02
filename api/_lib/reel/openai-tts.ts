@@ -9,8 +9,8 @@ export const REEL_TTS_VOICE = process.env.OPENAI_TTS_VOICE?.trim() || "marin";
 export function narrationDirection(tone?: string | null) {
   return [
     "Leggi il testo esattamente, in italiano parlato. Immagina di spiegare una cosa utile a una sola persona, vicino al microfono.",
-    "Interpreta l'intero testo come un racconto continuo. Lega le parole dentro la frase e fai piccole pause quando cambia il pensiero. Fai sentire la svolta con un cambio leggero di ritmo e intenzione, poi chiudi come in una conversazione.",
-    "Voce vicina e spontanea, con accento italiano naturale e accenti tonici chiari. Evita la cadenza ripetuta a ogni frase, le sillabe scandite e l'enfasi da pubblicità. Nessun effetto, musica o parola aggiunta.",
+    "Fai una sola lettura continua. Lega articolo, preposizione e parola successiva. Respira al cambio di pensiero. Varia in modo lieve la durata delle pause e sottolinea solo le parole che portano un'informazione nuova.",
+    "Pronuncia le parole in italiano con accenti tonici chiari. Chiudi le frasi affermative con un'intonazione discendente. Mantieni la stessa persona, volume e distanza dal microfono. Evita voce da annuncio, pause a ogni virgola e musica o parole aggiunte.",
     tone ? `Tono editoriale: ${tone.slice(0, 250)}.` : "",
   ].filter(Boolean).join(" ");
 }

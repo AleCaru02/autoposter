@@ -35,9 +35,9 @@ export function useResolvedMediaUrl(profileId: string, url: string | null | unde
 }
 
 /** 9:16 player that works for public and private Reel files. */
-export function ReelVideo({ profileId, src, poster, className, style }: { profileId: string; src: string | null; poster?: string | null; className?: string; style?: React.CSSProperties }) {
+export function ReelVideo({ profileId, src, poster, className, style, onEnded }: { profileId: string; src: string | null; poster?: string | null; className?: string; style?: React.CSSProperties; onEnded?: React.ReactEventHandler<HTMLVideoElement> }) {
   const video = useResolvedMediaUrl(profileId, src);
   const cover = useResolvedMediaUrl(profileId, poster ?? null);
   if (!video.url) return <div className="no-image-state">{!src ? "Video non disponibile" : video.failed ? "Video eliminato dall'archivio privato o non più disponibile" : "Caricamento del video privato…"}</div>;
-  return <video className={className} style={style} src={video.url} poster={cover.url ?? undefined} controls playsInline preload="metadata" />;
+  return <video className={className} style={style} src={video.url} poster={cover.url ?? undefined} controls playsInline preload="metadata" onEnded={onEnded} />;
 }

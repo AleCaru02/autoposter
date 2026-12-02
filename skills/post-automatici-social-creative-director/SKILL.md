@@ -38,3 +38,11 @@ Unacceptable: a generic apartment, a notebook/keys foreground, a white transpare
 - An OpenAI API call may happen only after budget, entitlement, media geometry and brand/layout preflight.
 - QA PASS enables owner review, not publication. Global social auto-publishing stays disabled.
 - Apply `problema → correzione → verifica → PASS → prossimo problema`, including iPhone preview.
+
+## Reel review
+
+- Start from the chosen content item's theme, objective, pillar, angle and CTA. Retain the approved message and exact CTA, including a closing without a CTA when the plan calls for it.
+- Use the active profile's recorded name, editorial tone and visual identity. Use the palette as an accent when it fits the scene. Keep names and logos in deterministic overlays where relevant and never invent a person or location that represents the profile.
+- Describe the orientation of tools, who holds them, their contact points and the before/after state in the storyboard. Check hands, posture, garments, silhouettes, motion within each shot and continuity at each cut in the exported video.
+- Adapt the copy for continuous, conversational Italian. Listen to the finished mix and confirm pronunciation, cadence, pauses, legibility and cue timing. Flag robotic delivery or effects that cover the voice for revision. A transcript or loudness measurement alone does not establish a natural reading.
+- Watch the exact video attached to the variant. Confirm visual, voice and editorial checks in Revisioni after the technical QA passes. A revised video or QA fingerprint requires a new review. Keep failed cuts and unaudited narration in review.

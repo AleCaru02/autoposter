@@ -10,7 +10,7 @@ import { renderSelfTest } from "./_lib/reel/reel-selftest.js";
 import { createDryRunReelRuntime, dryRunAllowed } from "./_lib/reel/reel-dry-run.js";
 import { checkOpenAiModelAccess } from "./_lib/reel/openai-access.js";
 import { REEL_TTS_MODEL } from "./_lib/reel/openai-tts.js";
-import { REALTIME_NARRATION_MODEL } from "./_lib/reel/openai-realtime-voice.js";
+import { REALTIME_NARRATION_MODEL, reelUsesRealtimeVoice } from "./_lib/reel/openai-realtime-voice.js";
 import { enqueueAutoReelPilot, reviewAutoReelPilot } from "./_lib/reel/auto-reel.js";
 import { dispatchContinuation, parseContinuationQuery } from "./_lib/reel/render-continuation.js";
 import type { RenderJob } from "./_lib/reel/reel-pipeline.js";
@@ -215,7 +215,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (req.query.check === "openai") {
         // Model metadata only: no generation, no cost. Never returns the key.
         if (!process.env.OPENAI_API_KEY) return res.status(200).json({ ready: false, error: "OPENAI_API_KEY_MISSING" });
-        const model = process.env.REEL_VOICE_BACKEND === "realtime" ? REALTIME_NARRATION_MODEL : REEL_TTS_MODEL;
+        const model = reelUsesRealtimeVoice(process.env.REEL_VOICE_BACKEND) ? REALTIME_NARRATION_MODEL : REEL_TTS_MODEL;
         return res.status(200).json(await checkOpenAiModelAccess(process.env.OPENAI_API_KEY, model));
       }
       return res.status(200).json(await renderSelfTest());

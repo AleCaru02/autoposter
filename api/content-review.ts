@@ -3,7 +3,7 @@ import { reviewContentVariant, type ContentReviewInput } from "./_lib/content-re
 import { bearerValue, verifiedCustomerAuthUserId } from "./_lib/verified-customer-auth.js";
 
 function statusForError(detail: string) {
-  if (detail.includes("CONTENT_REVIEW_INPUT_INVALID")) return 400;
+  if (detail.includes("CONTENT_REVIEW_INPUT_INVALID") || detail.includes("CONTENT_REVIEW_REEL_CHECKS_REQUIRED") || detail.includes("CONTENT_QA_PASS_REQUIRED") || detail.includes("CONTENT_SAVE_BEFORE_APPROVAL")) return 400;
   if (detail.includes("CONTENT_REVIEW_NOT_FOUND")) return 404;
   if (detail.includes("CONTENT_REVIEW_STALE")) return 409;
   if (detail.includes("CONTENT_REVIEW_FORBIDDEN")) return 403;

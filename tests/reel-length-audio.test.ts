@@ -72,6 +72,15 @@ assert.equal(countWords(narrationText(longScript)), 104);
 assert.ok(validateReelScript(longScript, source).includes("REEL_SCRIPT_TOO_LONG"), "the 53 s script is rejected for 20-40 s");
 const shortScript: ReelScript = { ...longScript, scenes: [realNarration[0], realNarration[1], realNarration[2], realNarration[5]].map((voiceover) => ({ voiceover, visualBrief: brief })) };
 assert.deepEqual(validateReelScript(shortScript, source), [], `fitted script is valid (${countWords(narrationText(shortScript))} words)`);
+const plannedSource: ReelSource = {
+  ...source,
+  direction: {
+    editorial: { objective: "Educare", pillar: "Confronto", angle: "Checklist", intent: "INFORM", cta: "" },
+    brand: { profileType: "PERSONAL_BRAND", palette: ["#184633"], accent: "#184633", fonts: [], visualStyle: null },
+  },
+};
+assert.ok(validateReelScript(shortScript, plannedSource).includes("REEL_SCRIPT_EDITORIAL_CTA"), "a Reel cannot add a CTA the plan omits");
+assert.deepEqual(validateReelScript({ ...shortScript, cta: "" }, plannedSource), []);
 
 // Voice fit: keep, speed up slightly, pad, or block.
 assert.deepEqual(planVoiceFit(30, { minSeconds: 20, maxSeconds: 40 }), { action: "OK", tailSeconds: 0.6 });
