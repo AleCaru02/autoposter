@@ -14,6 +14,7 @@ export type ReelProbe = {
   audioCodec: string;
   audioSampleRate: number;
   durationSeconds: number;
+  videoDurationSeconds?: number;
   sizeBytes: number;
   pixelFormat: string;
 };
@@ -28,6 +29,7 @@ export function parseFfprobeJson(json: string, sizeBytes: number): ReelProbe {
   const data = JSON.parse(json) as { streams?: Array<Record<string, unknown>>; format?: Record<string, unknown> };
   const video = data.streams?.find((stream) => stream.codec_type === "video") ?? {};
   const audio = data.streams?.find((stream) => stream.codec_type === "audio") ?? {};
+  const videoDuration = Number(video.duration);
   return {
     mimeType: "video/mp4",
     container: String(data.format?.format_name ?? ""),
@@ -38,6 +40,7 @@ export function parseFfprobeJson(json: string, sizeBytes: number): ReelProbe {
     audioCodec: String(audio.codec_name ?? ""),
     audioSampleRate: Number(audio.sample_rate ?? 0),
     durationSeconds: Number(Number(data.format?.duration ?? 0).toFixed(3)),
+    ...(Number.isFinite(videoDuration) && videoDuration > 0 ? { videoDurationSeconds: videoDuration } : {}),
     sizeBytes,
     pixelFormat: String(video.pix_fmt ?? ""),
   };

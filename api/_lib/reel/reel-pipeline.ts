@@ -173,7 +173,7 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
     capability: exactScenes && !feedback ? "video.reel.budget.script" : "ai.reel.script",
     idempotencyKey,
     estimatedUsd: REEL_COST_RESERVE_USD.script,
-    run: () => deps.generateScript(context.source, { policy, feedback, cinematic: Boolean(job.cinematic), exactScenes }),
+    run: () => deps.generateScript(context.source, { policy, feedback, cinematic: Boolean(job.cinematic), exactScenes, fixedDurationSeconds: job.cinematic?.fixedDurationSeconds }),
     encode: (script) => ({ script }),
     decode: (cached) => cached.script as ReelScript,
   });
@@ -223,11 +223,12 @@ async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelContext, ca
         const rawPath = join(dir, spoken.value.mimeType === "audio/wav" ? "voice-raw.wav" : "voice-raw.mp3");
         writeFileSync(rawPath, spoken.value.audio);
         const rawSeconds = await probeAudioSeconds(rawPath);
-        const fit = planVoiceFit(rawSeconds, policy);
+        const fixedDuration = job.cinematic?.fixedDurationSeconds;
+        const fit = planVoiceFit(rawSeconds, policy, fixedDuration);
         let audio = spoken.value.audio;
         let mimeType: string = spoken.value.mimeType ?? "audio/mpeg";
         let seconds = rawSeconds;
-        if (fit.action === "SPEED_UP") {
+        if ("tempo" in fit) {
           const fittedPath = join(dir, "voice.mp3");
           await changeAudioTempo(rawPath, fittedPath, fit.tempo);
           audio = new Uint8Array(readFileSync(fittedPath));
@@ -238,8 +239,8 @@ async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelContext, ca
         const usage = spoken.usage.map((event) => ({ ...event, costUsd: event.costUsd ?? estimateTtsCostUsd(rawSeconds, text.length), metadata: { ...(event.metadata ?? {}), seconds: rawSeconds, ...(event.costUsd == null ? { cost_basis: TTS_COST_BASIS, rates_verified_at: TTS_RATES.verifiedAt } : {}) } }));
         const value: ReelVoiceArtifact = {
           ...stored, seconds, rawSeconds, model: spoken.value.model, voice: spoken.value.voice,
-          tempo: fit.action === "SPEED_UP" ? fit.tempo : 1,
-          tailSeconds: fit.action === "BLOCK" ? REEL_TAIL_SECONDS : fit.tailSeconds,
+          tempo: "tempo" in fit ? fit.tempo : 1,
+          tailSeconds: fit.action === "BLOCK" ? REEL_TAIL_SECONDS : fixedDuration ? Math.max(0, fixedDuration - seconds) : fit.tailSeconds,
           ...(spoken.value.matchedScript === false
             ? { blocked: { code: "REEL_VOICE_SCRIPT_MISMATCH", message: "La narrazione non corrisponde al copione." } }
             : fit.action === "BLOCK" ? { blocked: { code: fit.code, message: fit.message } } : {}),
@@ -348,7 +349,7 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
   const dir = mkdtempSync(join(tmpdir(), "reel-render-"));
   try {
     const tail = voice.tailSeconds ?? REEL_TAIL_SECONDS;
-    const total = voice.seconds + tail;
+    const total = job.cinematic?.fixedDurationSeconds ?? voice.seconds + tail;
     const durations = job.cinematic?.provider === "WAVESPEED"
       ? script.scenes.map((_, index) => total * (index === 0 ? 0.2 : 0.16))
       : sceneDurations(script, voice.seconds, tail);
@@ -359,7 +360,8 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
       const durationSeconds = durations[scene.index];
       if (scene.kind === "VIDEO") {
         const input = await probeReel(path);
-        if (!input.videoCodec || input.height < 720 || Math.abs(input.width / input.height - 9 / 16) > 0.04 || input.durationSeconds < durationSeconds - 0.06)
+        const clipDuration = input.videoDurationSeconds ?? input.durationSeconds;
+        if (!input.videoCodec || input.height < 720 || Math.abs(input.width / input.height - 9 / 16) > 0.04 || clipDuration < durationSeconds - 0.06)
           throw new ReelPipelineError("REEL_CINEMATIC_CLIP_INVALID", false);
         await assertCinematicMotion(path, durationSeconds);
         renderScenes.push({ videoPath: path, durationSeconds });
@@ -440,12 +442,17 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
 }
 
 /** Final gate: technical spec, duration policy and audio loudness/clipping. */
-export function reelQaErrors(artifacts: ReelArtifacts, policy: ReelDurationPolicy) {
+export function reelQaErrors(artifacts: ReelArtifacts, policy: ReelDurationPolicy, fixedDurationSeconds?: number) {
   const video = artifacts.video;
   if (!video) return ["REEL_VIDEO_MISSING"];
-  const expected = artifacts.voice ? artifacts.voice.seconds + (artifacts.voice.tailSeconds ?? REEL_TAIL_SECONDS) : undefined;
+  const expected = fixedDurationSeconds ?? (artifacts.voice ? artifacts.voice.seconds + (artifacts.voice.tailSeconds ?? REEL_TAIL_SECONDS) : undefined);
   const errors = [...reelTechnicalQa(video.probe, expected).errors];
   if (video.probe.durationSeconds < policy.minSeconds - 0.25 || video.probe.durationSeconds > policy.maxSeconds + 0.25) errors.push("REEL_DURATION_OUT_OF_POLICY");
+  if (fixedDurationSeconds) {
+    const videoDuration = video.probe.videoDurationSeconds ?? video.probe.durationSeconds;
+    if ([videoDuration, video.probe.durationSeconds].some((duration) => Math.abs(duration - fixedDurationSeconds) > 0.5 / REEL_FPS))
+      errors.push("REEL_DURATION_NOT_FIXED");
+  }
   if (video.loudness) errors.push(...loudnessQa(video.loudness));
   else errors.push("REEL_LOUDNESS_NOT_MEASURED");
   return [...new Set(errors)];
@@ -453,7 +460,7 @@ export function reelQaErrors(artifacts: ReelArtifacts, policy: ReelDurationPolic
 
 function runQa(job: RenderJob) {
   if (!job.artifacts.video) throw new ReelPipelineError("REEL_VIDEO_MISSING", false);
-  const errors = reelQaErrors(job.artifacts, jobDurationPolicy(job));
+  const errors = reelQaErrors(job.artifacts, jobDurationPolicy(job), job.cinematic?.fixedDurationSeconds);
   if (errors.length) throw new ReelPipelineError("REEL_TECHNICAL_QA_FAILED", false, errors.join(","));
   return { artifacts: { ...job.artifacts, qa: { technical: "PASS" as const, errors } }, cost: 0 };
 }

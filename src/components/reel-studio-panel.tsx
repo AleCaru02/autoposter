@@ -34,6 +34,7 @@ type ReelMode = "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
 const DURATION_PRESETS: Record<string, { label: string; minSeconds?: number; maxSeconds?: number }> = {
   "": { label: "Durata predefinita del profilo (20–40 s)" },
   "15-30": { label: "Breve · 15–30 s", minSeconds: 15, maxSeconds: 30 },
+  "25-30": { label: "30 secondi", minSeconds: 25, maxSeconds: 30 },
   "20-40": { label: "Standard · 20–40 s", minSeconds: 20, maxSeconds: 40 },
   "30-60": { label: "Approfondito · 30–60 s", minSeconds: 30, maxSeconds: 60 },
 };
@@ -124,7 +125,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   const defaultCinematicDuration = Object.keys(quotes ?? {})[0];
   const reelKind = selectedMode ?? (defaultCinematicDuration ? "CINEMATIC" : "REEL_FACELESS");
   const cinematic = reelKind === "CINEMATIC";
-  const effectiveDuration = cinematic && !quotes?.[durationKey] ? defaultCinematicDuration ?? "" : durationKey;
+  const effectiveDuration = cinematic ? (quotes?.[durationKey] ? durationKey : defaultCinematicDuration ?? "") : durationKey === "25-30" ? "" : durationKey;
   const approvedMaxCostUsd = cinematic ? quotes?.[effectiveDuration] : undefined;
   const costLabel = approvedMaxCostUsd?.toLocaleString("it-IT", { style: "currency", currency: "USD" });
 
@@ -176,14 +177,14 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       </label>
       <label>Tipo
         <select value={reelKind} onChange={(event) => setSelectedMode(event.target.value as ReelMode)} disabled={!engine?.ready || busy}>
-          <option value="CINEMATIC" disabled={!defaultCinematicDuration}>{engine?.cinematicProvider === "WAVESPEED" ? "Cinematografico AI · fino a 30 s" : "Cinematografico · clip video"}{defaultCinematicDuration ? "" : " (da attivare)"}</option>
+          <option value="CINEMATIC" disabled={!defaultCinematicDuration}>{engine?.cinematicProvider === "WAVESPEED" ? "Cinematografico AI · 30 s" : "Cinematografico · clip video"}{defaultCinematicDuration ? "" : " (da attivare)"}</option>
           <option value="REEL_FACELESS">Fotografico · immagini e voce</option>
           <option value="REEL_AVATAR" disabled={!avatarReady || !engine?.dryRunAvailable}>Con il mio avatar · anteprima simulata{avatarReady ? "" : " (configura l'avatar)"}</option>
         </select>
       </label>
       <label>Durata
         <select value={effectiveDuration} onChange={(event) => setDurationKey(event.target.value)} disabled={!engine?.ready || busy || (cinematic && !defaultCinematicDuration)}>
-          {Object.entries(DURATION_PRESETS).filter(([key]) => !cinematic || quotes?.[key]).map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
+          {Object.entries(DURATION_PRESETS).filter(([key]) => cinematic ? quotes?.[key] : key !== "25-30").map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
         </select>
       </label>
       <button className="primary-button" type="button" onClick={() => void createReel()} disabled={!engine?.ready || !sourceId || busy || (cinematic && !approvedMaxCostUsd)}>

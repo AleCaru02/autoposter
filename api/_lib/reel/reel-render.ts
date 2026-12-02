@@ -1,6 +1,7 @@
 import { REEL_HEIGHT, REEL_WIDTH } from "./reel-captions.js";
 import { runMediaBinary } from "./media-binaries.js";
 import type { ReelMotionOverlay } from "./reel-motion.js";
+import { MIN_NATURAL_REEL_TEMPO } from "./reel-duration.js";
 
 /**
  * Deterministic assembly of video shots or editorial stills,
@@ -120,9 +121,9 @@ function stillMotion(index: number, frames: number, fps: number) {
     + `zoompan=z='${zoom}':x='(iw-iw/zoom)*(${x})':y='(ih-ih/zoom)*(${y})':d=${frames}:s=${REEL_WIDTH}x${REEL_HEIGHT}:fps=${fps}`;
 }
 
-/** Speeds narration up without changing pitch (atempo), re-encoded as MP3. */
+/** Adjusts the narration tempo without changing pitch. */
 export async function changeAudioTempo(inputPath: string, outputPath: string, tempo: number) {
-  if (!(tempo >= 1 && tempo <= 1.25)) throw new Error("REEL_TEMPO_INVALID");
+  if (!(tempo >= MIN_NATURAL_REEL_TEMPO && tempo <= 1.25)) throw new Error("REEL_TEMPO_INVALID");
   const result = await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", inputPath, "-filter:a", `atempo=${tempo.toFixed(4)}`, "-c:a", "libmp3lame", "-b:a", "128k", outputPath], { timeoutMs: 60_000 });
   if (result.code !== 0) throw new Error(`REEL_TEMPO_FAILED: ${result.stderrTail.slice(-200)}`);
 }

@@ -20,7 +20,7 @@ import { createAvatarReelRuntime } from "./_lib/avatar/avatar-runtime.js";
 import { activeConsent, getSetup, listAssets } from "./_lib/avatar/identity-store.js";
 import { identityStorageConfigured } from "./_lib/avatar/identity-storage.js";
 import { avatarProviderReadiness } from "./_lib/avatar/avatar-provider.js";
-import { authorizeCinematicQuote, cinematicCapability, cinematicConfig, cinematicMaxUsd, cinematicShotCount } from "./_lib/reel/reel-cinematic.js";
+import { authorizeCinematicQuote, cinematicCapability, cinematicConfig, cinematicMaxUsd, cinematicShotCount, WAVESPEED_VOICE_POLICY } from "./_lib/reel/reel-cinematic.js";
 import { normalizeDurationPolicy } from "./_lib/reel/reel-duration.js";
 import { EntitlementUsageService } from "./_lib/entitlement-usage.js";
 import { ActivityBudgetEngine } from "./_lib/activity-budget.js";
@@ -240,9 +240,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const cinematic = cinematicConfig(process.env);
       const provider = cinematic && "provider" in cinematic ? cinematic.provider : undefined;
       const entitlement = new EntitlementUsageService(process.env.DATABASE_URL);
-      const entitled = cinematic && (await entitlement.canUseCapability(profileId, cinematicCapability(provider), provider ? cinematicShotCount({ minSeconds: 15, maxSeconds: 30, source: "CONTENT" }, provider) : 1)).allowed;
+      const entitled = cinematic && (await entitlement.canUseCapability(profileId, cinematicCapability(provider), provider ? cinematicShotCount(WAVESPEED_VOICE_POLICY, provider) : 1)).allowed;
       const hasJobs = provider !== "WAVESPEED" || (await entitlement.canUseCapability(profileId, "video.reel.budget.script")).allowed;
-      const durations = provider === "WAVESPEED" ? [[15, 30]] : [[15, 30], [20, 40], [30, 60]];
+      const durations = provider === "WAVESPEED" ? [[WAVESPEED_VOICE_POLICY.minSeconds, WAVESPEED_VOICE_POLICY.maxSeconds]] : [[15, 30], [20, 40], [30, 60]];
       const cinematicQuotes = cinematic && entitled && hasJobs ? Object.fromEntries(durations.flatMap(([minSeconds, maxSeconds]) => {
         const cap = cinematicMaxUsd({ minSeconds, maxSeconds, source: "CONTENT" }, cinematic.rateUsd, provider);
         return cap <= cinematic.maxUsd + 1e-9 ? [[`${minSeconds}-${maxSeconds}`, cap]] : [];
@@ -281,7 +281,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const blocked = await avatarEnqueueBlock(sql, profileId, dryRun);
         if (blocked) return res.status(409).json({ error: blocked });
       }
-      const queued = await enqueueReelJob(sql, { profileId, sourceVariantId, requestId, requestedBy: access.ownerId, dryRun, duration: req.body?.duration ?? undefined, kind, cinematic });
+      const duration = cinematic?.fixedDurationSeconds ? WAVESPEED_VOICE_POLICY : req.body?.duration ?? undefined;
+      const queued = await enqueueReelJob(sql, { profileId, sourceVariantId, requestId, requestedBy: access.ownerId, dryRun, duration, kind, cinematic });
       if (queued.created) {
         const deadlineAt = Date.now() + WORK_BUDGET_MS;
         waitUntil(driveRenderJob(queued.id, deadlineAt, 0).catch((reason) => {

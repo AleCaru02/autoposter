@@ -14,6 +14,7 @@ export const SPOKEN_WORDS_PER_SECOND = 1.95;
 export const REEL_TAIL_SECONDS = 0.6;
 /** Largest speed-up applied to a too-long narration before blocking (keeps the voice natural). */
 export const MAX_TEMPO_CORRECTION = 1.12;
+export const MIN_NATURAL_REEL_TEMPO = 0.92;
 /** Largest extra hold allowed to reach the minimum duration on a slightly short narration. */
 export const MAX_TAIL_PADDING_SECONDS = 3;
 
@@ -49,11 +50,11 @@ export function countWords(text: string) {
 
 export type VoiceFit =
   | { action: "OK"; tailSeconds: number }
-  | { action: "SPEED_UP"; tempo: number; expectedSeconds: number; tailSeconds: number }
+  | { action: "SPEED_UP" | "SLOW_DOWN"; tempo: number; expectedSeconds: number; tailSeconds: number }
   | { action: "BLOCK"; code: "REEL_VOICE_TOO_LONG" | "REEL_VOICE_TOO_SHORT"; message: string };
 
 /** Decides how a measured narration fits the policy: keep, speed up slightly, pad the tail, or block. */
-export function planVoiceFit(narrationSeconds: number, policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">): VoiceFit {
+export function planVoiceFit(narrationSeconds: number, policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">, fixedDurationSeconds?: number): VoiceFit {
   const maxNarration = policy.maxSeconds - REEL_TAIL_SECONDS;
   let seconds = narrationSeconds;
   let tempo = 1;
@@ -65,14 +66,23 @@ export function planVoiceFit(narrationSeconds: number, policy: Pick<ReelDuration
     seconds = seconds / tempo;
   }
   let tail = REEL_TAIL_SECONDS;
-  if (seconds + tail < policy.minSeconds) {
+  if (fixedDurationSeconds) {
+    if (fixedDurationSeconds - seconds > MAX_TAIL_PADDING_SECONDS + REEL_TAIL_SECONDS) {
+      tempo = Number((seconds / (fixedDurationSeconds - MAX_TAIL_PADDING_SECONDS)).toFixed(4));
+      if (tempo < MIN_NATURAL_REEL_TEMPO) {
+        return { action: "BLOCK", code: "REEL_VOICE_TOO_SHORT", message: `Voce di ${narrationSeconds.toFixed(1)} s troppo breve per un Reel di ${fixedDurationSeconds} s` };
+      }
+      seconds /= tempo;
+    }
+    tail = Number((fixedDurationSeconds - seconds).toFixed(3));
+  } else if (seconds + tail < policy.minSeconds) {
     const missing = policy.minSeconds - (seconds + tail);
     if (missing > MAX_TAIL_PADDING_SECONDS) {
       return { action: "BLOCK", code: "REEL_VOICE_TOO_SHORT", message: `Voce di ${narrationSeconds.toFixed(1)} s: sotto il minimo di ${policy.minSeconds} s` };
     }
     tail = Number((tail + missing + 0.1).toFixed(3));
   }
-  return tempo > 1
-    ? { action: "SPEED_UP", tempo, expectedSeconds: Number(seconds.toFixed(3)), tailSeconds: tail }
+  return tempo !== 1
+    ? { action: tempo > 1 ? "SPEED_UP" : "SLOW_DOWN", tempo, expectedSeconds: Number(seconds.toFixed(3)), tailSeconds: tail }
     : { action: "OK", tailSeconds: tail };
 }

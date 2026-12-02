@@ -82,6 +82,12 @@ assert.equal(planVoiceFit(52.8, { minSeconds: 20, maxSeconds: 40 }).action, "BLO
 const padded = planVoiceFit(18, { minSeconds: 20, maxSeconds: 40 });
 assert.ok(padded.action === "OK" && 18 + padded.tailSeconds >= 20, "a slightly short narration gets a longer final hold");
 assert.equal(planVoiceFit(12, { minSeconds: 20, maxSeconds: 40 }).action, "BLOCK");
+const fixedPolicy = { minSeconds: 25, maxSeconds: 30 };
+assert.deepEqual(planVoiceFit(28.1, fixedPolicy, 30), { action: "OK", tailSeconds: 1.9 });
+const slowed = planVoiceFit(25.5, fixedPolicy, 30);
+assert.equal(slowed.action, "SLOW_DOWN", "a small tempo correction fills the narration without a long silent tail");
+if ("tempo" in slowed) assert.ok(slowed.tempo >= 0.92 && slowed.tempo < 1);
+assert.equal(planVoiceFit(23, fixedPolicy, 30).action, "BLOCK", "don't pad a substantially short reading");
 
 // ---------- 4. Captions ----------
 const cues = splitCaptionCues(realNarration.join(" "));

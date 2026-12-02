@@ -8,7 +8,8 @@ import { authorizeCinematicQuote, cinematicClipSeconds, cinematicConfig, cinemat
 import { pollWavespeedShot, submitWavespeedShot, wavespeedVisualCapUsd } from "../api/_lib/reel/wavespeed-video.js";
 
 const budgetConfig = cinematicConfig({ REEL_CINEMATIC_PROVIDER: "WAVESPEED", WAVESPEED_API_KEY: "test-key" });
-assert.deepEqual(authorizeCinematicQuote(budgetConfig, { minSeconds: 15, maxSeconds: 30 }, 0.62), { provider: "WAVESPEED", capUsd: 0.62, rateUsd: 0.02 });
+assert.deepEqual(authorizeCinematicQuote(budgetConfig, { minSeconds: 25, maxSeconds: 30 }, 0.62), { provider: "WAVESPEED", capUsd: 0.62, rateUsd: 0.02, fixedDurationSeconds: 30 });
+assert.throws(() => authorizeCinematicQuote(budgetConfig, { minSeconds: 15, maxSeconds: 25 }, 0.62), /REEL_DURATION_INVALID/);
 assert.throws(() => authorizeCinematicQuote(budgetConfig, { minSeconds: 15, maxSeconds: 40 }, 0.62), /REEL_DURATION_INVALID/);
 assert.equal(cinematicConfig({ REEL_CINEMATIC_PROVIDER: "WAVESPEED" }), null);
 assert.equal(wavespeedVisualCapUsd(), 0.41);
@@ -169,7 +170,7 @@ try {
   const frozenPath = join(dir, "frozen.mp4");
   for (const [pattern, target] of [["testsrc2", clipPath], ["color=c=red", frozenPath]]) {
     const filter = pattern === "testsrc2" ? "testsrc2=size=540x960:rate=30" : "color=c=red:size=540x960:rate=30";
-    assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", filter, "-t", "5", "-c:v", "libx264", "-preset", "ultrafast", target], { timeoutMs: 30_000 })).code, 0);
+    assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", filter, "-t", pattern === "testsrc2" ? "8" : "5", "-c:v", "libx264", "-preset", "ultrafast", target], { timeoutMs: 30_000 })).code, 0);
   }
   await assert.rejects(assertCinematicMotion(frozenPath, 4), /REEL_CINEMATIC_MOTION_MISSING/);
   const storyboard = structuredClone(script);
@@ -201,12 +202,20 @@ try {
     { voiceover: "Poi puoi chiedere una valutazione gratuita.", visualBrief: "Carrellata verso la porta aperta e una valigia che entra nel corridoio." },
   ] };
   const budgetJob: RenderJob = { ...movingJob, id: "99999999-9999-4999-8999-999999999999", cost_usd: 0.08,
-    cinematic: { provider: "WAVESPEED", capUsd: 0.62, rateUsd: 0.02 }, artifacts: { script: budgetScript, voice: job.artifacts.voice } };
+    duration: { minSeconds: 25, maxSeconds: 30, source: "CONTENT" },
+    cinematic: { provider: "WAVESPEED", capUsd: 0.62, rateUsd: 0.02, fixedDurationSeconds: 30 }, artifacts: { script: budgetScript } };
+  budgetJob.step = "VOICE";
+  budgetJob.steps_completed = 1;
+  const longVoicePath = join(dir, "narration-30.mp3");
+  assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=25.8", longVoicePath], { timeoutMs: 30_000 })).code, 0);
+  const budgetDeps: ReelDeps = { ...cinematicDeps, synthesize: async () => ({ value: { audio: readFileSync(longVoicePath), model: "fixture", voice: "fixture" }, usage: [] }) };
   submitted.length = 0;
-  assert.equal((await advanceRenderJob(budgetJob, cinematicDeps, { deadlineAt: Infinity })).state, "READY_FOR_REVIEW");
+  assert.equal((await advanceRenderJob(budgetJob, budgetDeps, { deadlineAt: Infinity })).state, "READY_FOR_REVIEW");
   assert.deepEqual(submitted, [8, 5, 5, 5, 5, 5]);
   assert.ok(Math.abs(budgetJob.cost_usd - 0.49) < 1e-8, "one opening shot and five regular WaveSpeed shots are costed separately");
   assert.equal(budgetJob.artifacts.scenes?.filter((scene) => scene.kind === "VIDEO").length, 6);
+  assert.equal(budgetJob.artifacts.video?.probe.durationSeconds, 30);
+  assert.ok(budgetJob.artifacts.voice && budgetJob.artifacts.voice.tempo! < 1);
 
   console.log(`PASS reel pipeline: 5 step reali, ripresa idempotente, nessun doppio costo, QA tecnico ${job.artifacts.video.probe.durationSeconds}s, script inventati bloccati.`);
   console.log("PASS cinematic Reel: clips with actual motion, frozen video rejected, approved cap, resume without resubmitting, output and cover in review.");

@@ -147,7 +147,7 @@ export function validateReelScript(script: ReelScript, source: ReelSource, polic
   return errors;
 }
 
-export type ScriptRequestOptions = { policy?: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">; feedback?: string | null; cinematic?: boolean; exactScenes?: number };
+export type ScriptRequestOptions = { policy?: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">; feedback?: string | null; cinematic?: boolean; exactScenes?: number; fixedDurationSeconds?: number };
 
 /** Length instructions sent to the model; the same numbers are enforced by validateReelScript. */
 export function scriptLengthInstructions(policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">, exactScenes?: number) {
@@ -170,6 +170,7 @@ export async function generateReelScript(input: { apiKey: string; source: ReelSo
         `Sei un social media manager e video editor senior italiano. Trasformi un contenuto social GIÀ SCRITTO in uno script per un Reel verticale di ${policy.minSeconds}-${policy.maxSeconds} secondi.`,
         "Apri con un gesto, una domanda precisa o una situazione riconoscibile nei primi due secondi. Costruisci un prima, una svolta e una conclusione utile, con una sola CTA. Ogni voiceover è uno o due periodi brevi, scritti per essere detti a una persona.",
         scriptLengthInstructions(policy, input.exactScenes),
+        input.fixedDurationSeconds ? `Il montaggio dura esattamente ${input.fixedDurationSeconds} secondi. Punta alla parte alta dell'intervallo di parole per una lettura naturale di 27–29 secondi. Lascia il finale per un invito breve, accompagnato da un'azione che continua durante la pausa.` : "",
         "Se la fonte è lunga, seleziona i punti più utili invece di comprimerli tutti: meglio meno concetti detti bene.",
         "Lingua: italiano contemporaneo parlato. Alterna frasi brevi e medie, usa punteggiatura per le pause e parole familiari. Niente premesse da presentatore, slogan generici, indicazioni di recitazione, emoji o hashtag nel voiceover.",
         "Regola critica: usa SOLO informazioni presenti nel contenuto sorgente. Non aggiungere numeri, prezzi, percentuali, risultati, recensioni, testimonianze, casi studio, nomi di clienti, esperienze personali o promesse non presenti nella fonte.",

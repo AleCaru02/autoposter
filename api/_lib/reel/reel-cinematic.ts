@@ -3,8 +3,10 @@ import { normalizeDurationPolicy, scriptTargets, type ReelDurationPolicy } from 
 import { wavespeedVisualCapUsd, WAVESPEED_SHOT_COUNT } from "./wavespeed-video.js";
 
 export const CINEMATIC_MODEL = "kling-video/v4.0/text-to-video";
+export const WAVESPEED_REEL_SECONDS = 30;
+export const WAVESPEED_VOICE_POLICY = { minSeconds: 25, maxSeconds: WAVESPEED_REEL_SECONDS, source: "CONTENT" } as const;
 const EDITORIAL_RESERVE_USD = 0.21; // One script rewrite and narration.
-export type CinematicQuote = { rateUsd: number; capUsd: number; provider?: "WAVESPEED" };
+export type CinematicQuote = { rateUsd: number; capUsd: number; provider?: "WAVESPEED"; fixedDurationSeconds?: typeof WAVESPEED_REEL_SECONDS };
 
 export function cinematicConfig(env: Record<string, string | undefined>, provider?: "KLING" | "WAVESPEED") {
   if (provider === "WAVESPEED" || (!provider && env.REEL_CINEMATIC_PROVIDER === "WAVESPEED")) {
@@ -32,21 +34,23 @@ export function cinematicVisualReserveUsd(maxSeconds: number, scenes: number, ra
 
 export function readCinematicQuote(value: unknown): CinematicQuote | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { rateUsd, capUsd, provider } = value as Partial<CinematicQuote>;
+  const { rateUsd, capUsd, provider, fixedDurationSeconds } = value as Partial<CinematicQuote>;
   if (typeof rateUsd !== "number" || !Number.isFinite(rateUsd) || rateUsd <= 0
       || typeof capUsd !== "number" || !Number.isFinite(capUsd) || capUsd <= 0) return undefined;
-  return { rateUsd, capUsd, ...(provider === "WAVESPEED" ? { provider } : {}) };
+  return { rateUsd, capUsd, ...(provider === "WAVESPEED" ? {
+    provider, ...(fixedDurationSeconds === WAVESPEED_REEL_SECONDS ? { fixedDurationSeconds } : {}),
+  } : {}) };
 }
 
-export function authorizeCinematicQuote(config: ReturnType<typeof cinematicConfig>, duration: unknown, approvedCap: unknown) {
+export function authorizeCinematicQuote(config: ReturnType<typeof cinematicConfig>, duration: unknown, approvedCap: unknown): CinematicQuote {
   if (!config) throw new Error("REEL_CINEMATIC_NOT_CONFIGURED");
   const policy = normalizeDurationPolicy(duration, "CONTENT");
   const provider = "provider" in config ? config.provider : undefined;
-  if (!policy || policy.maxSeconds > (provider === "WAVESPEED" ? 30 : 60)) throw new Error("REEL_DURATION_INVALID");
+  if (!policy || (provider === "WAVESPEED" ? policy.maxSeconds !== WAVESPEED_REEL_SECONDS : policy.maxSeconds > 60)) throw new Error("REEL_DURATION_INVALID");
   const capUsd = cinematicMaxUsd(policy, config.rateUsd, provider);
   if (capUsd > config.maxUsd + 1e-9 || typeof approvedCap !== "number" || approvedCap < capUsd || approvedCap > config.maxUsd + 1e-9)
     throw new Error("REEL_CINEMATIC_BUDGET_NOT_APPROVED");
-  return { rateUsd: config.rateUsd, capUsd, ...(provider ? { provider } : {}) };
+  return { rateUsd: config.rateUsd, capUsd, ...(provider ? { provider, fixedDurationSeconds: WAVESPEED_REEL_SECONDS } : {}) };
 }
 
 export function cinematicShotCount(policy: ReelDurationPolicy, provider?: CinematicQuote["provider"]) {
