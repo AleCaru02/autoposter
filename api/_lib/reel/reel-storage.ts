@@ -18,7 +18,7 @@ export async function storeReelArtifact(input: { profileId: string; jobId: strin
     addRandomSuffix: true,
     contentType: input.contentType,
     token,
-  });
+  }).catch(() => { throw new Error("REEL_STORAGE_UPLOAD_FAILED"); });
   return { url: blob.url, pathname: blob.pathname, sizeBytes: input.body.byteLength, contentType: input.contentType };
 }
 

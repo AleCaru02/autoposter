@@ -13,7 +13,7 @@ export type MeterReservation =
   | { status: "RESERVED"; eventId: string }
   | { status: "COMPLETED"; eventId: string; cached: Record<string, unknown> }
   | { status: "IN_PROGRESS"; eventId: string }
-  | { status: "RELEASED"; eventId: string }
+  | { status: "RELEASED"; eventId: string; failureCode: string }
   | { status: "DENIED"; code: "CAPABILITY_DISABLED" | "CAPABILITY_LIMIT_REACHED" };
 
 export class CapabilityMeter {
@@ -46,7 +46,8 @@ export class CapabilityMeter {
     const cached = metadata.cached_result && typeof metadata.cached_result === "object" ? metadata.cached_result as Record<string, unknown> : null;
     if (existing.state === "COMMITTED" && cached) return { status: "COMPLETED", eventId, cached };
     if (existing.state === "RESERVED") return { status: "IN_PROGRESS", eventId };
-    return { status: "RELEASED", eventId };
+    const reason = typeof metadata.release_reason === "string" ? metadata.release_reason.split(":", 1)[0] : "";
+    return { status: "RELEASED", eventId, failureCode: /^[A-Z][A-Z0-9_]{3,119}$/.test(reason) ? reason : "REEL_STEP_PREVIOUSLY_RELEASED" };
   }
 
   markProviderStarted(eventId: string) {
