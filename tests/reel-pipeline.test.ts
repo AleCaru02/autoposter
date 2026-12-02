@@ -174,6 +174,7 @@ try {
   }
   await assert.rejects(assertCinematicMotion(frozenPath, 4), /REEL_CINEMATIC_MOTION_MISSING/);
   const storyboard = structuredClone(script);
+  storyboard.continuity = "Porta in noce, una valigia verde e luce ambrata dall'interno";
   storyboard.scenes[0].motion = { kind: "TOUCH", at: 0.35, x: 0.43, y: 0.42, targetX: 0.43, targetY: 0.42 };
   storyboard.scenes[1].motion = { kind: "LINK", at: 0.3, x: 0.28, y: 0.33, targetX: 0.67, targetY: 0.48 };
   storyboard.scenes[3].motion = { kind: "CONFIRM", at: 0.4, x: 0.54, y: 0.5, targetX: 0.54, targetY: 0.5 };
@@ -181,12 +182,23 @@ try {
     steps_completed: 2, cost_usd: 0.08, artifacts: { script: storyboard, voice: job.artifacts.voice } };
   let canCollect = false;
   const submitted: number[] = [];
+  const clipPrompts: string[] = [];
   const cinematicDeps: ReelDeps = { ...deps, generateSceneImage: async () => { throw new Error("unexpected still"); }, cinematic: {
-    async submit({ prompt, seconds }) { assert.match(prompt, /vertical 9:16/); submitted.push(seconds); return `request-${submitted.length}`; },
+    async submit({ prompt, seconds }) {
+      assert.match(prompt, /vertical 9:16/);
+      clipPrompts.push(prompt);
+      submitted.push(seconds);
+      return `request-${submitted.length}`;
+    },
     async collect(renderJob, index) { return canCollect ? store(renderJob, `clip-${index}.mp4`, readFileSync(clipPath), "video/mp4") : null; },
   } };
   assert.deepEqual(await advanceRenderJob(movingJob, cinematicDeps, { deadlineAt: Infinity }), { state: "RUNNING", step: "VISUALS", reason: "WAITING_FOR_CLIPS" });
   assert.deepEqual(submitted, sceneDurations(script, movingJob.artifacts.voice!.seconds, movingJob.artifacts.voice!.tailSeconds).map(cinematicClipSeconds));
+  assert.equal(clipPrompts.length, storyboard.scenes.length);
+  for (const [index, prompt] of clipPrompts.entries()) {
+    assert.ok(prompt.includes(storyboard.continuity!));
+    if (index > 0) assert.ok(prompt.includes(storyboard.scenes[index - 1].visualBrief));
+  }
   const paidSoFar = movingJob.cost_usd;
   assert.equal(movingJob.artifacts.clipRequests?.length, 4);
   canCollect = true;

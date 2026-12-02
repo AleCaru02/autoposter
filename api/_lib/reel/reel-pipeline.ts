@@ -310,7 +310,7 @@ async function runCinematicVisuals(job: RenderJob, deps: ReelDeps, capUsd: numbe
       idempotencyKey: `reel-${wavespeed ? "wavespeed" : "kling"}:v1:${job.id}:${index}`,
       estimatedUsd: quotedCostUsd,
       run: async () => {
-        const prompt = cinematicClipPrompt(script.scenes[index].visualBrief, script.scenes[index - 1]?.visualBrief, index === 0);
+        const prompt = cinematicClipPrompt(script.scenes[index].visualBrief, script.scenes[index - 1]?.visualBrief, index === 0, script.continuity);
         const requestId = await provider.submit({ index, prompt, seconds: seconds[index], quote, quotedCostUsd });
         const value = { index, requestId, expiresAt: deps.now() + 40 * 60_000 };
         return { value, usage: [{ operation: wavespeed ? "REEL_WAVESPEED_CLIP" : "REEL_KLING_CLIP", model: wavespeed ? wavespeedShot(index).model : CINEMATIC_MODEL, inputTokens: null, outputTokens: null, costUsd: quotedCostUsd,

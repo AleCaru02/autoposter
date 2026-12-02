@@ -18,6 +18,7 @@ export type ReelScript = {
   title: string;
   hook: string;
   scenes: ReelScene[];
+  continuity?: string;
   cta: string;
   caption: string;
   hashtags: string[];
@@ -63,8 +64,10 @@ const SCRIPT_SCHEMA = {
 const cinematicScene = SCRIPT_SCHEMA.properties.scenes;
 const CINEMATIC_SCRIPT_SCHEMA = {
   ...SCRIPT_SCHEMA,
+  required: [...SCRIPT_SCHEMA.required, "continuity"],
   properties: {
     ...SCRIPT_SCHEMA.properties,
+    continuity: { type: "string" },
     scenes: {
       ...cinematicScene,
       items: {
@@ -174,6 +177,7 @@ export async function generateReelScript(input: { apiKey: string; source: ReelSo
         "Se la fonte è lunga, seleziona i punti più utili invece di comprimerli tutti: meglio meno concetti detti bene.",
         "Lingua: italiano contemporaneo parlato. Alterna frasi brevi e medie, usa punteggiatura per le pause e parole familiari. Niente premesse da presentatore, slogan generici, indicazioni di recitazione, emoji o hashtag nel voiceover.",
         "Regola critica: usa SOLO informazioni presenti nel contenuto sorgente. Non aggiungere numeri, prezzi, percentuali, risultati, recensioni, testimonianze, casi studio, nomi di clienti, esperienze personali o promesse non presenti nella fonte.",
+        input.cinematic ? "continuity: in massimo 320 caratteri descrivi la stessa ambientazione, gli oggetti ricorrenti e i materiali, il colore e la direzione della luce che tutte le riprese devono condividere. Usa dettagli fisici riconoscibili. Le scene formano una sequenza: il risultato di una ripresa prepara l'azione della successiva." : "",
         input.cinematic
           ? "visualBrief: dirigi una ripresa video verticale 9:16. In ogni scena mostra una causa e una conseguenza fisica leggibili anche a volume spento: una mano tocca un oggetto e questo risponde, un meccanismo cambia stato oppure due oggetti entrano in relazione. Specifica azione iniziale e risultato, scala dell'inquadratura, luce, posizione e raccordo. Parti subito con l'azione. Alterna macro, campo medio e contesto. Mantieni materiali e luce coerenti. Nessun volto riconoscibile, logo, scritta o schermata finta."
           : "visualBrief: dirigi una foto verticale 9:16 per scena. Alterna scala, punto di vista e soggetto, mantenendo la stessa luce e palette. Ogni immagine deve aggiungere un dettaglio al racconto. Nessun volto riconoscibile, logo o testo.",

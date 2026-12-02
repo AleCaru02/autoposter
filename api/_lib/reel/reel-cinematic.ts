@@ -67,12 +67,14 @@ export function cinematicClipSeconds(seconds: number) {
   return rounded;
 }
 
-export function cinematicClipPrompt(brief: string, previousBrief: string | undefined, first: boolean) {
+export function cinematicClipPrompt(brief: string, previousBrief: string | undefined, first: boolean, continuity?: string) {
+  const sharedLook = continuity?.trim().slice(0, 320);
   return [
     "Live-action editorial B-roll, vertical 9:16. Natural physical motion and believable lighting. Keep the principal action inside the central frame.",
+    sharedLook ? `Shared visual continuity across all shots: ${sharedLook}` : "",
     first ? "Start on a visible action in the first frame; open on a tactile detail or an arresting reveal." : "Start in motion; end on a clear shape or direction that can cut into the next shot.",
     "Show a visible gesture and its consequence. A physical action changes an object, the scene or the light. Keep the interaction point unobstructed. Show subject movement, depth and parallax with a motivated camera move. No slideshow, text, watermark, recognisable faces or logos.",
-    previousBrief ? `Continuity reference only: ${previousBrief.slice(0, 360)}. Retain the relevant lighting and materials, change the shot scale or viewpoint.` : "",
+    previousBrief ? `Previous shot for matching only: ${previousBrief.slice(0, 360)}. Continue from its final physical state. Match recurring objects, lighting and materials from a new viewpoint.` : "",
     `Shot to generate: ${brief.slice(0, 950)}`,
   ].filter(Boolean).join("\n");
 }
