@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, RefreshCw } from "lucide-react";
 import { neonClient } from "../lib/neon-client";
-import { useProfiles } from "../features/profiles/profile-context";
+import { useProfiles, type Profile } from "../features/profiles/profile-context";
+import { GbpPerformancePanel } from "../components/gbp-performance-panel";
 
 type MetricRow = {
   id: string; provider: string; external_post_id: string; format: string; topic: string;
@@ -31,33 +32,35 @@ function moment(value: string) {
 
 export function AnalyticsPage() {
   const { selectedProfile } = useProfiles();
+  return selectedProfile ? <ProfileAnalytics key={selectedProfile.id} profile={selectedProfile} /> : null;
+}
+
+function ProfileAnalytics({ profile }: { profile: Profile }) {
   const [rows, setRows] = useState<MetricRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   async function load() {
-    const profileId = selectedProfile?.id;
-    if (!profileId) return;
     setLoading(true); setError(null);
     const result = await neonClient.from("metric_snapshots")
       .select("id,provider,external_post_id,format,topic,published_at,captured_at,metrics,source,data_origin")
-      .eq("profile_id", profileId).order("captured_at", { ascending: false }).limit(100);
+      .eq("profile_id", profile.id).order("captured_at", { ascending: false }).limit(100);
     setLoading(false);
     if (result.error) { setRows([]); setError("Non riesco a leggere i risultati in questo momento. Riprova più tardi."); return; }
     setRows((result.data ?? []) as MetricRow[]);
   }
 
-  useEffect(() => { void load(); }, [selectedProfile?.id]);
+  useEffect(() => { void load(); }, [profile.id]);
   const latest = useMemo(() => {
     const seen = new Set<string>();
     return rows.filter((row) => { const key = `${row.provider}:${row.external_post_id}`; if (seen.has(key)) return false; seen.add(key); return true; });
   }, [rows]);
 
-  if (!selectedProfile) return null;
-  const demo = selectedProfile.tenant_type === "DEMO_PERSISTENT";
+  const demo = profile.tenant_type === "DEMO_PERSISTENT";
   return <div className="page-content">
-    <header className="page-header"><div><p className="eyebrow">Analytics</p><h1>Risultati dei tuoi social</h1><p>{demo ? `Dati dimostrativi per ${selectedProfile.name}. Non provengono dai provider.` : `Dati reali dei contenuti pubblicati per ${selectedProfile.name}.`}</p></div><button className="compact-action" type="button" onClick={() => void load()} disabled={loading}><RefreshCw size={16} /> {loading ? "Aggiornamento…" : "Ricarica dati"}</button></header>
+    <header className="page-header"><div><p className="eyebrow">Analytics</p><h1>Risultati dei tuoi social</h1><p>{demo ? `Dati dimostrativi per ${profile.name}. Non provengono dai provider.` : `Dati reali dei contenuti pubblicati per ${profile.name}.`}</p></div><button className="compact-action" type="button" onClick={() => void load()} disabled={loading}><RefreshCw size={16} /> {loading ? "Aggiornamento…" : "Ricarica dati"}</button></header>
     {demo && <p className="form-success" role="status">Dati dimostrativi · SAMPLE DATA</p>}
+    {!demo && <GbpPerformancePanel profileId={profile.id} />}
     {error && <p className="form-error" role="alert">{error}</p>}
     {!loading && !error && latest.length === 0 && <section className="panel empty-state"><BarChart3 size={28} /><h2>Nessun risultato disponibile</h2><p>I risultati compariranno dopo una pubblicazione e il primo aggiornamento automatico del social.</p></section>}
     {!error && latest.map((row) => {

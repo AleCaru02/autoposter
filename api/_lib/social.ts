@@ -6,6 +6,7 @@ import { toInstagramJpeg } from "./instagram-jpeg.js";
 import { neonDataApiUrl } from "./neon-endpoints.js";
 import { dataApiFetch } from "./cold-start-fetch.js";
 import { isMetaProvider, META_PUBLICATION_STATE } from "../../src/lib/social-publication-policy.js";
+import { gbpPerformanceRange, gbpPerformanceUrl, summarizeGbpPerformance } from "./gbp-performance.js";
 
 const DATA_API = neonDataApiUrl();
 const PROVIDERS = ["INSTAGRAM", "FACEBOOK", "LINKEDIN", "GBP"] as const;
@@ -1148,15 +1149,7 @@ export async function verifySocialConnection(connection: VerifiableConnection, b
     checks.posts = accountName
       ? await probe(fetcher, `https://mybusiness.googleapis.com/v4/${accountName.startsWith("accounts/") ? accountName : `accounts/${accountName}`}/locations/${encodeURIComponent(locationId)}/localPosts?pageSize=1`, auth)
       : "NOT_AVAILABLE";
-    const end = new Date(Date.now() - 2 * 86_400_000);
-    const start = new Date(end.getTime() - 7 * 86_400_000);
-    const metrics = new URL(`https://businessprofileperformance.googleapis.com/v1/locations/${encodeURIComponent(locationId)}:fetchMultiDailyMetricsTimeSeries`);
-    metrics.searchParams.append("dailyMetrics", "BUSINESS_IMPRESSIONS_MOBILE_MAPS");
-    for (const [prefix, date] of [["dailyRange.startDate", start], ["dailyRange.endDate", end]] as const) {
-      metrics.searchParams.set(`${prefix}.year`, String(date.getUTCFullYear()));
-      metrics.searchParams.set(`${prefix}.month`, String(date.getUTCMonth() + 1));
-      metrics.searchParams.set(`${prefix}.day`, String(date.getUTCDate()));
-    }
+    const metrics = gbpPerformanceUrl(locationId, gbpPerformanceRange(new Date(), 8), ["BUSINESS_IMPRESSIONS_MOBILE_MAPS"]);
     checks.accountMetrics = await probe(fetcher, metrics, auth);
     return {
       ok: true,
@@ -1221,7 +1214,7 @@ export async function verifyStoredConnection(env: SocialEnv, profileId: string, 
   const verification = JSON.stringify({ lastVerification: { ok: false, at: checkedAt, code: result.code } });
   if (result.reconnect) await sql`update public.social_connections set status='RECONNECT_REQUIRED', metadata=coalesce(metadata,'{}'::jsonb) || ${verification}::jsonb, updated_at=now() where profile_id=${profileId}::uuid and provider=${provider} and status='ACTIVE'`;
   else await sql`update public.social_connections set metadata=coalesce(metadata,'{}'::jsonb) || ${verification}::jsonb, updated_at=now() where profile_id=${profileId}::uuid and provider=${provider}`;
-  console.error("social-verify-failed", { profileId, provider, code: result.code });
+  console.error("social-verify-failed", { provider, code: result.code });
   return { status: result.reconnect ? 409 : 502, body: { verified: false, error: result.code, reconnectRequired: result.reconnect } };
 }
 
@@ -1264,14 +1257,60 @@ async function handleDisconnect(request: Request, env: SocialEnv) {
   return socialJson({ disconnected: true, provider });
 }
 
-async function refreshGoogleToken(bundle: TokenBundle, env: SocialEnv): Promise<TokenBundle> {
-  if (!bundle.expiresAt || new Date(bundle.expiresAt).getTime() > Date.now() + 5 * 60_000) return bundle;
+async function refreshGoogleToken(bundle: TokenBundle, env: SocialEnv, force = false): Promise<TokenBundle> {
+  if (!force && (!bundle.expiresAt || new Date(bundle.expiresAt).getTime() > Date.now() + 5 * 60_000)) return bundle;
   if (!bundle.refreshToken) throw new Error("GOOGLE_RECONNECT_REQUIRED");
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw new Error("GBP_VERIFY_CLIENT_NOT_CONFIGURED");
   const form = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID!, client_secret: env.GOOGLE_CLIENT_SECRET!, refresh_token: bundle.refreshToken, grant_type: "refresh_token" });
-  const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form });
-  const body = await response.json() as { access_token?: string; expires_in?: number; error_description?: string };
-  if (!response.ok || !body.access_token) throw new Error(body.error_description || `GOOGLE_REFRESH_${response.status}`);
+  const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form, redirect: "error", signal: AbortSignal.timeout(8_000) });
+  const body = await response.json().catch(() => ({})) as { access_token?: string; expires_in?: number; error?: string };
+  if (!response.ok || !body.access_token) throw new Error(body.error === "invalid_grant" ? "GOOGLE_RECONNECT_REQUIRED" : `GOOGLE_REFRESH_${response.status}`);
   return { ...bundle, accessToken: body.access_token, expiresAt: body.expires_in ? new Date(Date.now() + body.expires_in * 1000).toISOString() : bundle.expiresAt };
+}
+
+async function handleGbpPerformance(request: Request, env: SocialEnv) {
+  if (request.method !== "GET") return socialJson({ error: "METHOD_NOT_ALLOWED" }, 405);
+  const auth = bearer(request);
+  if (!auth) return socialJson({ error: "AUTH_REQUIRED" }, 401);
+  const profileId = new URL(request.url).searchParams.get("profileId") ?? "";
+  if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(profileId)) return socialJson({ error: "PROFILE_REQUIRED" }, 400);
+  if (!await canAccessProfile(profileId, auth)) return socialJson({ error: "PROFILE_NOT_FOUND" }, 404);
+  if (!socialVerifiable(env)) return socialJson({ error: "SOCIAL_SECURITY_NOT_CONFIGURED" }, 503);
+
+  const connection = await storedConnection(neon(env.DATABASE_URL!), profileId, "GBP");
+  if (!connection?.token_reference || connection.status !== "ACTIVE") return socialJson({ error: "SOCIAL_NOT_CONNECTED" }, 409);
+
+  let bundle: TokenBundle;
+  try { bundle = await decryptTokenBundle(connection.token_reference, env.SOCIAL_TOKEN_KEY!); }
+  catch { return socialJson({ error: "SOCIAL_TOKEN_KEY_MISMATCH" }, 409); }
+
+  try {
+    const metadata = connectionMetadata(connection.metadata);
+    const location = typeof metadata.locationName === "string" ? metadata.locationName : connection.provider_account_id ?? "";
+    const range = gbpPerformanceRange();
+    const url = gbpPerformanceUrl(location, range);
+    const getMetrics = (token: TokenBundle) => fetch(url, {
+      headers: { authorization: `Bearer ${token.accessToken}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(8_000),
+    });
+    const current = await refreshGoogleToken(bundle, env);
+    let response = await getMetrics(current);
+    if (response.status === 401 && current.accessToken === bundle.accessToken && bundle.refreshToken) {
+      response = await getMetrics(await refreshGoogleToken(bundle, env, true));
+    }
+    if (!response.ok) {
+      const code = googlePublicError(response.status, await response.json().catch(() => null));
+      const status = response.status === 401 ? 409 : response.status === 403 || response.status === 429 ? response.status : 502;
+      return socialJson({ error: code }, status);
+    }
+    return socialJson(summarizeGbpPerformance(await response.json(), range));
+  } catch (reason) {
+    const code = reason instanceof Error ? reason.message : "";
+    if (code === "GOOGLE_RECONNECT_REQUIRED" || code === "GBP_LOCATION_MISSING") return socialJson({ error: code }, 409);
+    if (code === "GBP_VERIFY_CLIENT_NOT_CONFIGURED") return socialJson({ error: code }, 503);
+    return socialJson({ error: "GBP_PERFORMANCE_UNAVAILABLE" }, 502);
+  }
 }
 
 function composeCaption(variant: VariantRecord) {
@@ -1643,6 +1682,7 @@ async function publishVariant(sql: Sql, variant: VariantRecord, env: SocialEnv, 
 export async function handleSocialApi(request: Request, env: SocialEnv): Promise<Response | null> {
   const path = new URL(request.url).pathname;
   if (path === "/api/social/status") return handleStatus(request, env);
+  if (path === "/api/social/gbp-performance") return handleGbpPerformance(request, env);
   if (path === "/api/social/connect") return handleConnect(request, env);
   if (path === "/api/social/select") return handleSelect(request, env);
   if (path === "/api/social/disconnect") return handleDisconnect(request, env);

@@ -69,8 +69,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     response.headers.forEach((value, name) => res.setHeader(name, value));
     const payload = Buffer.from(await response.arrayBuffer());
     return res.status(response.status).send(payload);
-  } catch (reason) {
-    console.error("vercel.social", reason);
+  } catch {
+    console.error("vercel.social", { code: "SOCIAL_API_FAILED" });
     return res.status(500).json({ error: "SOCIAL_API_FAILED" });
   }
 }

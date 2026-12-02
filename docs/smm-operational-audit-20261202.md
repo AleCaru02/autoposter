@@ -1,5 +1,12 @@
 # Audit operativo del social media manager · 2 dicembre 2026
 
+## Aggiornamento operativo del 2 dicembre
+
+- La sessione reale del titolare ha confermato il login Google. Ho riconvalidato Instagram, Facebook e LinkedIn, poi rinnovato il consenso Google Business Profile e riselezionato la stessa sede. Google ha confermato la lettura dei post e l’accesso alla Performance API. Le metriche personali LinkedIn richiedono l’autorizzazione del provider.
+- Nella schermata Analytics di produzione sono visibili metriche storiche dei post con acquisizioni dello stesso giorno. Il contatore del cron di pubblicazione riguarda i job di Post Automatici e non misura l’import storico.
+- Analytics ora può leggere i KPI della sede GBP per gli ultimi 30 giorni completi disponibili, tramite la [Performance API ufficiale](https://developers.google.com/my-business/reference/performance/rest/v1/locations/fetchMultiDailyMetricsTimeSeries). Il server controlla l’accesso al profilo e riusa l’autorizzazione esistente. Un giorno senza risposta si distingue da un valore zero restituito da Google. Nessuna migrazione è richiesta.
+- I test del candidato verificano la pubblicazione LinkedIn e GBP con risposte simulate, la rivalidazione del contenuto approvato prima della scrittura e la gestione dell’esito incerto senza ripetere l’invio. Il Safe Mode di produzione sospende le pubblicazioni esterne.
+
 ## Produzione verificata
 
 - Il commit `b46aeea` di GitHub `main` è il deploy di produzione READY su [Vercel](https://vercel.com/ales-projects-b8ec22ac/post-automatici-canonical/GLAVX7YRpgcAsF5Vd1DhMUqneJw1). La [pagina web](https://post-automatici-canonical.vercel.app) e [l’health check](https://post-automatici-canonical.vercel.app/api/health) rispondono con HTTP 200. L’health check conferma `ready=true` e `database=postgres_ready`.
