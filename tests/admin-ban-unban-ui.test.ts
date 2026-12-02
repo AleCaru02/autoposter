@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const panel = readFileSync(new URL("../src/pages/admin-ban-panel.tsx", import.meta.url), "utf8");
+const panel = readFileSync(new URL("../src/pages/admin-ban-panel.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const page = readFileSync(new URL("../src/pages/admin-pages.tsx", import.meta.url), "utf8");
 const client = readFileSync(new URL("../src/lib/admin-api.ts", import.meta.url), "utf8");
 const adminApi = readFileSync(new URL("../cloudflare/admin-api.ts", import.meta.url), "utf8");

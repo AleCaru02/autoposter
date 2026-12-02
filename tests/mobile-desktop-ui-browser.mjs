@@ -140,7 +140,7 @@ const calendarJob = {
   profile_id: profileId,
   variant_id: variantId,
   provider: "FACEBOOK",
-  state: "BLOCKED_APPROVAL",
+  state: "SCHEDULED",
   scheduled_at: future,
   idempotency_key: "ui-qa-job",
   attempt_count: 0,
@@ -179,6 +179,7 @@ const providerBase = {
 };
 
 const socialStatus = {
+  safeMode: "ON",
   providers: [
     { ...providerBase, provider: "FACEBOOK", status: "ACTIVE", accountId: "page-fixture", accountName: "Pagina UI QA", permissions: ["pages_read_engagement"], accountType: "PAGE", readiness: { state: "PASS_REAL", detail: "Collegamento disponibile." } },
     { ...providerBase, provider: "INSTAGRAM", status: "DISCONNECTED", accountId: null, accountName: null, permissions: [], accountType: null, readiness: { state: "USER_ACTION_REQUIRED", detail: "Collega un account Instagram." } },
@@ -285,6 +286,16 @@ async function installFixtureRoutes(page, { authenticated = true, socialFailure 
       return;
     }
 
+    if (url.origin === base && url.pathname === "/api/social/gbp-performance") {
+      if (method !== "GET") blockedWrites.push(method + " " + url.pathname);
+      assert.equal(url.searchParams.get("profileId"), profileId);
+      await route.fulfill({ json: {
+        startDate: "2026-09-01", endDate: "2026-09-30",
+        metrics: [{ key: "WEBSITE_CLICKS", total: 17, days: 30 }, { key: "CALL_CLICKS", total: null, days: 0 }],
+      } });
+      return;
+    }
+
     if (url.origin === base && method === "GET" && url.pathname === "/api/render/status") {
       await route.fulfill({ json: { engine: { ready: false, missing: ["REEL_ENGINE_ENABLED"], dryRunAvailable: false }, jobs: [] } });
       return;
@@ -360,6 +371,7 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
   try {
     await open(page, "/app/dashboard", "I tuoi social, sotto controllo.");
     await page.locator(".dashboard-issues").getByText("1 uscita oltre la data prevista").waitFor();
+    await page.locator(".dashboard-schedule").getByText("In attesa · simulazione Meta", { exact: true }).waitFor();
     assert.equal(await page.locator(".dashboard-schedule .dashboard-list article").count(), 1, label + " upcoming list excludes overdue jobs");
     assert.equal(await page.locator(".dashboard-schedule").getByText("LinkedIn", { exact: true }).count(), 0, label + " overdue channel is not shown as upcoming");
     assert.equal(await page.locator(".dashboard-clear").count(), 0, label + " overdue jobs require attention");
@@ -438,11 +450,16 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
 
     await open(page, "/app/social", "Collegamenti social");
     await page.getByText("Pagina UI QA", { exact: true }).waitFor({ state: "visible" });
+    await page.getByText("Safe Mode attivo. Gli invii automatici sono sospesi.", { exact: true }).waitFor();
+    await page.locator(".social-card").filter({ has: page.getByRole("heading", { name: "Facebook", exact: true }) }).getByText("Pubblicazione in simulazione.", { exact: true }).waitFor();
     await assertNoDocumentOverflow(page, label + " social");
 
     await open(page, "/app/analytics", "Risultati dei tuoi social");
     await page.getByText("120", { exact: true }).waitFor({ state: "visible" });
     await page.getByText("0", { exact: true }).waitFor({ state: "visible" });
+    const gbpPanel = page.getByRole("region", { name: "Google Business Profile" });
+    await gbpPanel.getByText("17", { exact: true }).waitFor({ state: "visible" });
+    await gbpPanel.getByText("Dato non disponibile", { exact: true }).waitFor({ state: "visible" });
     await assertNoDocumentOverflow(page, label + " analytics");
 
     await open(page, "/app/profili", "Le tue attività");

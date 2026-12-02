@@ -5,7 +5,7 @@ const page = readFileSync("src/pages/dashboard-page.tsx", "utf8");
 const css = readFileSync("src/dashboard.css", "utf8");
 const main = readFileSync("src/main.tsx", "utf8");
 
-for (const answer of ["Cosa richiede attenzione oggi", "Prossime pubblicazioni", "Pubblicato di recente", "Come stanno andando i social", "Consiglio AI", "Problemi da risolvere"]) {
+for (const answer of ["Cosa richiede attenzione oggi", "Prossimi contenuti", "Pubblicato di recente", "Come stanno andando i social", "Consiglio AI", "Problemi da risolvere"]) {
   assert.ok(page.includes(answer), `customer question is not answered: ${answer}`);
 }
 for (const destination of ["/onboarding", "/app/contenuti", "/app/approvazioni", "/app/calendario", "/app/social", "/app/analytics", "/app/apprendimento"]) {

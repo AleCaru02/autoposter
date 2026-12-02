@@ -42,7 +42,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!env.CRON_SECRET) return res.status(503).json({ error: "CRON_NOT_CONFIGURED" });
   if (!authorized(req, env.CRON_SECRET)) return res.status(401).json({ error: "UNAUTHORIZED_CRON" });
   if (!env.DATABASE_URL) return res.status(503).json({ error: "DATABASE_NOT_CONFIGURED" });
-  if (!env.OPENAI_API_KEY) return res.status(503).json({ error: "OPENAI_NOT_CONFIGURED" });
 
   try {
     // Never publish here: remote social writes remain a separate, explicitly authorized action.
@@ -72,11 +71,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       : null;
     const learning = await runLearningRuntime(env);
     // Paid generation is opt-in (AUTOPILOT_AI_ENABLED=true); the free work above always runs.
-    const autopilot = cronAutopilotAiEnabled(process.env.AUTOPILOT_AI_ENABLED)
+    const generationEnabled = cronAutopilotAiEnabled(process.env.AUTOPILOT_AI_ENABLED);
+    const hasGenerationKey = Boolean(env.OPENAI_API_KEY?.trim());
+    const autopilot = generationEnabled && hasGenerationKey
       ? await runContentAutopilotSerialized(env, { maxGenerations: 1 })
       : pausedAutopilotResult();
+    const autopilotBlock = generationEnabled && !hasGenerationKey ? "OPENAI_NOT_CONFIGURED" : null;
     console.log("vercel.cron", {
       autopilotPaused: "paused" in autopilot ? autopilot.paused : null,
+      autopilotBlock,
       learningReady: learning.ready,
       profilesChecked: autopilot.profilesChecked,
       generated: autopilot.generated,
@@ -91,7 +94,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       historicalMetrics: { synced: historicalMetrics.synced, failed: historicalMetrics.failed, codes: historicalMetrics.codes },
       imageMigration,
     });
-    return res.status(200).json({ ok: true, socialCheck, historicalMetrics, imageMigration, learning, autopilot });
+    return res.status(200).json({ ok: true, socialCheck, historicalMetrics, imageMigration, learning, autopilot, autopilotBlock });
   } catch (reason) {
     const code = reason instanceof Error ? reason.message.split(":")[0] : "CRON_RUN_FAILED";
     console.error("vercel.cron", { code });

@@ -153,7 +153,7 @@ async function run() {
   assert.equal(socialProviderUiState({ provider: "FACEBOOK", configured: true, status: "RECONNECT_REQUIRED" }), "RECONNECT");
   assert.equal(socialProviderUiState({ provider: "FACEBOOK", configured: true, status: "ERROR" }), "ERROR", "real provider errors must remain errors");
   assert.equal(socialProviderUiState({ provider: "GBP", configured: false, status: "NOT_CONNECTED" }), "UNAVAILABLE", "missing provider configuration must not pretend to be disconnected");
-  assert.equal(socialUiSource.includes("Canali verificati e pronti"), true, "0/4 denotes verified publishing readiness, not loss of saved accounts");
+  assert.equal(socialUiSource.includes("Canali collegati"), true, "the connected count must describe account readiness without implying active publishing");
   assert.equal(socialUiSource.includes("Collegamenti precedenti recuperati"), true, "existing OAuth account records must be visible separately from provider readiness");
   assert.equal(socialUiSource.includes('.select("provider,status,account_name,last_validated_at,expires_at")'), true, "historical connection recovery reads only safe profile-scoped metadata");
   assert.equal(socialUiSource.includes('.eq("profile_id", profileId)'), true, "historical connections must be scoped to the selected activity");

@@ -35,61 +35,30 @@ const variant = {
 };
 const connection = { provider_account_id: "123456" };
 const bundle = { accessToken: "fake-test-token" };
-const env = { META_GRAPH_VERSION: "v26.0" };
 const originalFetch = globalThis.fetch;
-let requests: string[] = [];
+let requests = 0;
 let boundaryCalls = 0;
 try {
-  globalThis.fetch = (async (url: URL | string) => {
-    const u = new URL(String(url));
-    requests.push(u.hostname + u.pathname);
-    if (u.pathname === "/v26.0/123456/media") return Response.json({ id: "555" });
-    if (u.pathname === "/v26.0/555") return Response.json({ status_code: "FINISHED" });
-    if (u.pathname === "/v26.0/123456/media_publish") return Response.json({ id: "777" });
-    throw new Error("Unexpected Instagram endpoint: " + u.pathname);
-  }) as typeof fetch;
-  const published = await publishInstagramReel(variant as never, connection as never, bundle, env, async () => { boundaryCalls++; });
-  assert.equal(published.externalId, "777");
-  assert.equal(boundaryCalls, 1, "only one externally visible publication claim");
-  assert.equal(requests.filter(p => p.endsWith("/media_publish")).length, 1);
-
-  requests = [];
-  boundaryCalls = 0;
-  globalThis.fetch = (async (url: URL | string) => {
-    const u = new URL(String(url));
-    requests.push(u.hostname + u.pathname);
-    if (u.pathname === "/v26.0/123456/video_reels" && requests.length === 1)
-      return Response.json({ video_id: "444", upload_url: "https://rupload.facebook.com/video-upload/v26.0/444" });
-    if (u.hostname === "rupload.facebook.com") return Response.json({ success: true });
-    if (u.pathname === "/v26.0/123456/video_reels") return Response.json({ success: true, post_id: "999" });
-    throw new Error("Unexpected Facebook endpoint: " + u.pathname);
-  }) as typeof fetch;
-  const fb = await publishFacebookReel({ ...variant, provider: "FACEBOOK" } as never, connection as never, bundle, env, async () => { boundaryCalls++; });
-  assert.equal(fb.externalId, "999");
-  assert.equal(boundaryCalls, 1);
-  assert.equal(requests.filter(p => p.endsWith("/video_reels")).length, 2, "start and finish exactly once");
-
-  requests = [];
-  boundaryCalls = 0;
-  globalThis.fetch = (async (url: URL | string) => {
-    const u = new URL(String(url));
-    requests.push(u.pathname);
-    if (u.pathname === "/v26.0/123456/media") return Response.json({ id: "555" });
-    if (u.pathname === "/v26.0/555") return Response.json({ status_code: "FINISHED" });
-    if (u.pathname === "/v26.0/123456/media_publish")
-      return Response.json({ error: { code: 4, error_subcode: 2207051 } }, { status: 400 });
-    throw new Error("Unexpected endpoint");
-  }) as typeof fetch;
-  await assert.rejects(
-    publishInstagramReel(variant as never, connection as never, bundle, env, async () => { boundaryCalls++; }),
-    (err: unknown) => Boolean(err && typeof err === "object" && "outcomeUnknown" in err && err.outcomeUnknown === true),
-    "published-but-rejected Meta response must require reconciliation rather than a duplicate retry"
-  );
-  assert.equal(boundaryCalls, 1);
-  assert.equal(requests.filter(p => p.endsWith("/media_publish")).length, 1);
+  globalThis.fetch = async () => {
+    requests++;
+    throw new Error("Unexpected external request");
+  };
+  const beforeVisibleWrite = async () => { boundaryCalls++; };
+  for (const SAFE_MODE of [true, false, undefined]) {
+    const env = { SAFE_MODE, META_GRAPH_VERSION: "v26.0", META_WRITE_ENABLED: true };
+    await assert.rejects(
+      publishInstagramReel(variant as never, connection as never, bundle, env, beforeVisibleWrite),
+      { message: "pending_simulated" },
+    );
+    await assert.rejects(
+      publishFacebookReel({ ...variant, provider: "FACEBOOK" } as never, connection as never, bundle, env, beforeVisibleWrite),
+      { message: "pending_simulated" },
+    );
+  }
+  assert.equal(requests, 0, "Meta media creation and upload must never reach the provider");
+  assert.equal(boundaryCalls, 0, "blocked jobs must not mark a provider request as started");
 } finally {
   globalThis.fetch = originalFetch;
 }
-console.log("meta-reels mocked official API end-to-end: PASS");
 
-console.log("meta-reels-publisher: PASS");
+console.log("Meta Reels safety and failure classification: PASS");

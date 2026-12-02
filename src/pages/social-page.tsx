@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { authClient, neonClient } from "../lib/neon-client";
 import { authenticatedApiToken } from "../lib/auth-token";
 import { socialProviderUiLabel, socialProviderUiState } from "../lib/social-status-view";
+import { isMetaProvider } from "../lib/social-publication-policy";
 import { useProfiles } from "../features/profiles/profile-context";
 
 type Provider = "INSTAGRAM" | "FACEBOOK" | "LINKEDIN" | "GBP";
@@ -30,6 +31,7 @@ type StatusResponse = {
   providers: ProviderStatus[];
   linkedinOrganizationMode?: boolean;
   publishingBaseUrlConfigured?: boolean;
+  safeMode?: "ON" | "OFF" | "INVALID";
   error?: string;
 };
 
@@ -326,10 +328,10 @@ export function SocialPage() {
     {demo && <p className="form-success social-message" role="status"><CheckCircle2 size={17} /> DEMO DATA · Nessun social reale collegato. La pubblicazione esterna è disabilitata lato server.</p>}
     {error && <p className="form-error social-message" role="alert"><AlertTriangle size={17} /> {error}</p>}
 
-    {status && <section className={`social-summary ${connectedCount === 0 ? "empty" : ""}`}><div><Share2 size={20} /><span>Canali verificati e pronti</span><strong>{connectedCount}/4</strong></div><p>{storedCount > 0 && connectedCount === 0
-        ? `${storedCount} collegament${storedCount === 1 ? "o" : "i"} precedentemente registrat${storedCount === 1 ? "o" : "i"} per questa attività. I dati non sono stati cancellati: il server deve recuperare le credenziali e riconvalidare i provider prima di pubblicare.`
-        : connectedCount === 0 ? "Nessun canale attualmente verificato per la pubblicazione. Controlla la configurazione del server; non eliminare i collegamenti storici."
-        : "La pubblicazione automatica parte soltanto sui social verificati e per contenuti approvati."}</p></section>}
+    {status && <section className={`social-summary ${connectedCount === 0 ? "empty" : ""}`}><div><Share2 size={20} /><span>Canali collegati</span><strong>{connectedCount}/4</strong></div><p>{status.safeMode === "ON"
+        ? "Safe Mode attivo. Gli invii automatici sono sospesi."
+        : status.safeMode === "OFF" ? "Controlla lo stato di ogni collegamento prima di programmare un contenuto."
+        : "Stato della pubblicazione automatica da verificare."}</p></section>}
     {storedCount > 0 && configurationBlocked && <section className="panel social-connection-recovery" role="status">
       <h2>Collegamenti precedenti recuperati</h2>
       <p>Nel database risultano {storedCount} account con stato storico ACTIVE. La versione attuale non dispone ancora di tutte le chiavi server necessarie per verificare o utilizzare le autorizzazioni cifrate. Non è necessario scollegarli.</p>
@@ -366,7 +368,8 @@ export function SocialPage() {
 
               {connecting && provider.status !== "PENDING_SELECTION" && <p className="social-config-info"><LoaderCircle className="spin" size={15} /> Connessione in corso. Lo stato si aggiornerà al termine dell’autorizzazione.</p>}
               {analyticsMissing && <p className="social-config-warning"><AlertTriangle size={15} /> Permesso Analytics mancante. Ricollega l’account e autorizza tutti i permessi richiesti.</p>}
-              {active && provider.provider === "LINKEDIN" && provider.accountType === "MEMBER" && !provider.permissions.includes("r_member_postAnalytics") && <p className="social-config-info">La pubblicazione è attiva. Le Analytics del profilo personale LinkedIn non sono disponibili per questa app.</p>}
+              {!demo && isMetaProvider(provider.provider) && <p className="social-config-info">Pubblicazione in simulazione.</p>}
+              {active && provider.provider === "LINKEDIN" && provider.accountType === "MEMBER" && !provider.permissions.includes("r_member_postAnalytics") && <p className="social-config-info">Le Analytics del profilo personale LinkedIn non sono disponibili per questa app.</p>}
               {provider.status === "ACTIVE" && provider.lastVerification && <VerificationDetails value={provider.lastVerification} />}
               <p className={provider.readiness.state === "PASS_REAL" ? "social-config-info" : provider.readiness.state === "FAIL" ? "social-config-error" : "social-config-warning"}>{provider.lastError ? readableError(provider.lastError) : provider.readiness.detail}</p>
               {unavailable && provider.configurationIssues.length > 0 && <p className="social-config-error">Configurazione mancante: {provider.configurationIssues.join(", ")}</p>}

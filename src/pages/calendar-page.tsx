@@ -35,6 +35,7 @@ import {
 } from "../features/calendar/calendar-view";
 import "../calendar.css";
 import { CustomerWorkflowJourney } from "../components/customer-workflow-journey";
+import { isMetaProvider } from "../lib/social-publication-policy";
 
 type ScheduleDraft = {
   provider: SocialProvider;
@@ -165,6 +166,7 @@ function statusLabel(status: CalendarDisplayStatus) {
 function jobStatus(job: CalendarJobRow, timezone: string) {
   if (job.execution_mode === "DEMO_SIMULATION" && job.state === "PUBLISHED") return "Pubblicato in demo · nessun invio reale";
   if (job.execution_mode === "DEMO_SIMULATION" && job.state === "SCHEDULED") return "Programmato in demo · nessun invio reale";
+  if (job.state === "SCHEDULED" && isMetaProvider(job.provider)) return "In attesa · simulazione Meta";
   if (job.state === "PROCESSING") return "In pubblicazione";
   if (job.state === "PUBLISHED") return job.published_at ? `Pubblicato · ${timeLabel(job.published_at, timezone)}` : "Pubblicato";
   if (job.state === "BLOCKED_APPROVAL") return "Revisione richiesta";
@@ -373,7 +375,7 @@ export function CalendarPage() {
     >
       <span>{timeLabel(job.scheduled_at, selectedProfile.timezone)} · {providerLabel(job.provider)} · {variant?.format ?? "—"}</span>
       <strong>{variant ? variantTitle(variant, state) : "Contenuto"}</strong>
-      <small>{statusLabel(display)}</small>
+      <small>{jobStatus(job, selectedProfile.timezone)}</small>
     </button>;
   }
 
