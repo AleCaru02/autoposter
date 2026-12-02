@@ -117,10 +117,11 @@ export function createTypographyLayout(input: {
     return { canvas:{width,height},placement,blocks,protectedMargins:margin,textZone,visualZone } satisfies TypographyLayout;
   }
 
-  const brandY = bottom ? Math.round(height * 0.615) : margin;
+  const story = bottom && height / width > 1.65;
+  const brandY = bottom ? Math.round(height * (story ? 0.565 : 0.615)) : margin;
   const brandBox: Box = { x: margin, y: brandY, width: textWidth, height: 74 };
   const headlineY = brandY + (bottom ? 105 : 138);
-  const headlineBox: Box = { x: margin, y: headlineY, width: textWidth, height: Math.round(height * (bottom ? 0.23 : 0.25)) };
+  const headlineBox: Box = { x: margin, y: headlineY, width: textWidth, height: Math.round(height * (story ? 0.18 : bottom ? 0.23 : 0.25)) };
   const subheadlineBox: Box = { x: margin, y: headlineBox.y + headlineBox.height + 34, width: textWidth, height: Math.round(height * 0.11) };
   const inputs: TextBlockInput[] = [
     { role: "BRAND", text: input.brand, weight: 700, preferredSize: 38, minimumSize: 30, maxLines: 1, box: brandBox },
@@ -134,7 +135,7 @@ export function createTypographyLayout(input: {
   const measuredBottom = Math.max(...blocks.map((block) => block.box.y + block.measuredHeight));
   const lowerPadding = Math.round(Math.min(width, height) * 0.045);
   const panelBottom = measuredBottom + lowerPadding;
-  if (panelBottom > height - margin) throw new TypographyPreflightError("TEXT_FIT_FAIL");
+  if (panelBottom > (story ? Math.round(height * 0.8) : height - margin)) throw new TypographyPreflightError("TEXT_FIT_FAIL");
 
   if (bottom) {
     const panelTop = brandY - Math.round(Math.min(width, height) * 0.045);

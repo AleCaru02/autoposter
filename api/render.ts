@@ -9,6 +9,8 @@ import { reelStorageConfigured } from "./_lib/reel/reel-storage.js";
 import { renderSelfTest } from "./_lib/reel/reel-selftest.js";
 import { createDryRunReelRuntime, dryRunAllowed } from "./_lib/reel/reel-dry-run.js";
 import { checkOpenAiModelAccess } from "./_lib/reel/openai-access.js";
+import { REEL_TTS_MODEL } from "./_lib/reel/openai-tts.js";
+import { REALTIME_NARRATION_MODEL } from "./_lib/reel/openai-realtime-voice.js";
 import { enqueueAutoReelPilot, reviewAutoReelPilot } from "./_lib/reel/auto-reel.js";
 import { dispatchContinuation, parseContinuationQuery } from "./_lib/reel/render-continuation.js";
 import type { RenderJob } from "./_lib/reel/reel-pipeline.js";
@@ -18,6 +20,10 @@ import { createAvatarReelRuntime } from "./_lib/avatar/avatar-runtime.js";
 import { activeConsent, getSetup, listAssets } from "./_lib/avatar/identity-store.js";
 import { identityStorageConfigured } from "./_lib/avatar/identity-storage.js";
 import { avatarProviderReadiness } from "./_lib/avatar/avatar-provider.js";
+import { authorizeCinematicQuote, cinematicConfig, cinematicMaxUsd } from "./_lib/reel/reel-cinematic.js";
+import { normalizeDurationPolicy, scriptTargets } from "./_lib/reel/reel-duration.js";
+import { EntitlementUsageService } from "./_lib/entitlement-usage.js";
+import { ActivityBudgetEngine } from "./_lib/activity-budget.js";
 
 // Pro + Fluid compute: one invocation can finish a whole Reel (script, voice, 6 stills, render).
 export const config = { maxDuration: 800 };
@@ -86,7 +92,7 @@ async function runJob(job: RenderJob, deadlineAt: number): Promise<RunOutcome> {
   try {
     const deps = job.dry_run
       ? createDryRunReelRuntime({ DATABASE_URL: process.env.DATABASE_URL, BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN })
-      : createReelRuntime({ DATABASE_URL: process.env.DATABASE_URL, OPENAI_API_KEY: process.env.OPENAI_API_KEY, BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN });
+      : createReelRuntime(process.env);
     const configuredCap = Number(process.env.REEL_JOB_MAX_COST_USD);
     const maxCostUsd = Number.isFinite(configuredCap) && configuredCap > 0 ? Math.min(configuredCap, 10) : 2;
     let result;
@@ -103,8 +109,9 @@ async function runJob(job: RenderJob, deadlineAt: number): Promise<RunOutcome> {
     }
     console.log("reel-render", { jobId: job.id, profileId: job.profile_id, state: result.state, step: job.step, costUsd: job.cost_usd });
     if (result.state === "RUNNING") {
-      await yieldRenderJob(sql, job);
-      return { state: "YIELDED", retryInSeconds: 0 };
+      const delay = "reason" in result && result.reason === "WAITING_FOR_CLIPS" ? 45 : 0;
+      await yieldRenderJob(sql, job, delay);
+      return { state: "YIELDED", retryInSeconds: delay };
     }
     return { state: result.state, retryInSeconds: null };
   } catch (reason) {
@@ -138,7 +145,13 @@ async function driveRenderJob(jobId: string | null, deadlineAt: number, hop: num
     const outcome = await runJob(job, deadlineAt);
     states.push(outcome.state);
     if (outcome.state === "YIELDED") {
-      await handOff(job.id, hop + 1, 0);
+      const delay = outcome.retryInSeconds ? outcome.retryInSeconds + 1 : 0;
+      if (delay && round < 3 && Date.now() + delay * 1_000 + MIN_RUN_MS < deadlineAt) {
+        await sleep(delay * 1_000);
+        target = job.id;
+        continue;
+      }
+      await handOff(job.id, hop + 1, delay);
       break;
     }
     if (outcome.state === "QUEUED" && outcome.retryInSeconds !== null) {
@@ -199,7 +212,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (req.query.check === "openai") {
         // Model metadata only: no generation, no cost. Never returns the key.
         if (!process.env.OPENAI_API_KEY) return res.status(200).json({ ready: false, error: "OPENAI_API_KEY_MISSING" });
-        return res.status(200).json(await checkOpenAiModelAccess(process.env.OPENAI_API_KEY));
+        const model = process.env.REEL_VOICE_BACKEND === "realtime" ? REALTIME_NARRATION_MODEL : REEL_TTS_MODEL;
+        return res.status(200).json(await checkOpenAiModelAccess(process.env.OPENAI_API_KEY, model));
       }
       return res.status(200).json(await renderSelfTest());
     } catch (reason) {
@@ -220,7 +234,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (req.method !== "GET") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
       if (!process.env.DATABASE_URL) return res.status(200).json({ engine: { ready: false, missing: readiness.missing }, jobs: [] });
       const jobs = await listRenderJobs(neon(process.env.DATABASE_URL), profileId);
-      return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed() }, jobs });
+      const cinematic = cinematicConfig(process.env);
+      const entitled = cinematic && await new EntitlementUsageService(process.env.DATABASE_URL).canUseCapability(profileId, "visual.higgsfield.api");
+      const cinematicQuotes = cinematic && entitled?.allowed ? Object.fromEntries([[15, 30], [20, 40], [30, 60]].flatMap(([minSeconds, maxSeconds]) => {
+        const cap = cinematicMaxUsd({ minSeconds, maxSeconds, source: "CONTENT" }, cinematic.rateUsd);
+        return cap <= cinematic.maxUsd ? [[`${minSeconds}-${maxSeconds}`, cap]] : [];
+      })) : {};
+      return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed(), cinematicQuotes }, jobs });
     }
 
     if (path === "enqueue") {
@@ -234,11 +254,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!UUID.test(sourceVariantId) || !UUID.test(requestId)) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
       const sql = neon(process.env.DATABASE_URL!);
       const kind = req.body?.kind === "REEL_AVATAR" ? "REEL_AVATAR" : "REEL_FACELESS";
+      const wantsCinematic = req.body?.cinematic === true;
+      if (wantsCinematic && (dryRun || kind === "REEL_AVATAR")) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
+      const cinematic = wantsCinematic ? authorizeCinematicQuote(cinematicConfig(process.env), req.body?.duration, req.body?.approvedMaxCostUsd) : undefined;
+      if (cinematic) {
+        const policy = normalizeDurationPolicy(req.body.duration, "CONTENT")!;
+        const databaseUrl = process.env.DATABASE_URL!;
+        const allowed = await new EntitlementUsageService(databaseUrl).canUseCapability(profileId, "visual.higgsfield.api", scriptTargets(policy).maxScenes);
+        if (!allowed.allowed) return res.status(409).json({ error: "CAPABILITY_HIGGSFIELD_UNAVAILABLE" });
+        const funding = await new ActivityBudgetEngine(databaseUrl).preflight({
+          profileId, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: cinematic.capUsd, costBucket: "HIGGSFIELD",
+        });
+        if (!funding.allowed) return res.status(409).json({ error: funding.reason ?? "AI_BUDGET_HARD_STOP" });
+      }
       if (kind === "REEL_AVATAR") {
         const blocked = await avatarEnqueueBlock(sql, profileId, dryRun);
         if (blocked) return res.status(409).json({ error: blocked });
       }
-      const queued = await enqueueReelJob(sql, { profileId, sourceVariantId, requestId, requestedBy: access.ownerId, dryRun, duration: req.body?.duration ?? undefined, kind });
+      const queued = await enqueueReelJob(sql, { profileId, sourceVariantId, requestId, requestedBy: access.ownerId, dryRun, duration: req.body?.duration ?? undefined, kind, cinematic });
       if (queued.created) {
         const deadlineAt = Date.now() + WORK_BUDGET_MS;
         waitUntil(driveRenderJob(queued.id, deadlineAt, 0).catch((reason) => {
@@ -253,6 +286,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const code = reason instanceof Error ? reason.message.split(":")[0] : "UNKNOWN";
     if (code === "SESSION_INVALID") return res.status(401).json({ error: code });
     if (code === "REEL_DURATION_INVALID") return res.status(400).json({ error: code });
+    if (/^REEL_CINEMATIC_/.test(code)) return res.status(409).json({ error: code });
     if (/^REEL_(SOURCE_NOT_ELIGIBLE|QUEUE_FULL|ENQUEUE_INPUT_INVALID)$/.test(code)) return res.status(409).json({ error: code });
     console.error("reel-render-route-failed", { path, code });
     return res.status(500).json({ error: "RENDER_ROUTE_FAILED" });

@@ -2,10 +2,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { CapabilityKey } from "../capabilities.js";
+import { cinematicClipPrompt, cinematicClipSeconds, cinematicVisualReserveUsd, CINEMATIC_MODEL, type CinematicQuote } from "./reel-cinematic.js";
+import { runMediaBinary } from "./media-binaries.js";
+import { composeDeterministicTypography } from "../deterministic-text-compositor.js";
+import { TypographyPreflightError } from "../deterministic-text-layout.js";
 import type { TechnicalUsage } from "./capability-meter.js";
 import { narrationText, REEL_SCRIPT_LENGTH_ERRORS, validateReelScript, type ReelScript, type ReelSource, type ScriptRequestOptions } from "./reel-script.js";
 import { renderCaptionPng, splitCaptionCues, timeCaptionCues } from "./reel-captions.js";
-import { changeAudioTempo, extractFrame, renderReel } from "./reel-render.js";
+import { changeAudioTempo, extractFrame, renderReel, type ReelSceneInput } from "./reel-render.js";
 import { loudnessQa, loudnormFilter, measureLoudness, probeAudioSeconds, probeReel, reelTechnicalQa, type LoudnessMeasure, type ReelProbe } from "./reel-probe.js";
 import { estimateTtsCostUsd, TTS_COST_BASIS, TTS_RATES } from "./openai-tts.js";
 import { countWords, DEFAULT_REEL_DURATION, planVoiceFit, REEL_TAIL_SECONDS, scriptTargets, type ReelDurationPolicy } from "./reel-duration.js";
@@ -37,7 +41,8 @@ export type ReelArtifacts = {
   avatar?: { pathname: string; seconds: number; provider: string; simulated: boolean; renderId?: string };
   /** True when video/cover live in the private identity store (avatar Reels). */
   privateMedia?: boolean;
-  scenes?: Array<StoredArtifact & { index: number }>;
+  scenes?: Array<StoredArtifact & { index: number; kind?: "VIDEO" }>;
+  clipRequests?: Array<{ index: number; requestId: string; expiresAt: number }>;
   voice?: ReelVoiceArtifact;
   video?: StoredArtifact & { probe: ReelProbe; renderMs: number; loudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb" | "lra">; narrationLoudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb"> };
   cover?: StoredArtifact;
@@ -61,8 +66,8 @@ export type RenderJob = {
   dry_run: boolean;
   /** Resolved at enqueue (content > profile > default) and stable across resumes. */
   duration?: ReelDurationPolicy;
-  /** REEL_FACELESS (stills + TTS) or REEL_AVATAR (talking avatar of the profile owner). */
   kind?: "REEL_FACELESS" | "REEL_AVATAR";
+  cinematic?: CinematicQuote;
 };
 
 export type ReelContext = { source: ReelSource; contentId: string; provider: "INSTAGRAM" | "FACEBOOK"; brandAccent: string | null };
@@ -71,6 +76,7 @@ export type Metered = <T>(input: {
   capability: CapabilityKey;
   idempotencyKey: string;
   estimatedUsd: number;
+  costBucket?: "HIGGSFIELD";
   run: () => Promise<{ value: T; usage: TechnicalUsage[] }>;
   encode: (value: T) => Record<string, unknown>;
   decode: (cached: Record<string, unknown>) => T;
@@ -83,7 +89,14 @@ export type ReelDeps = {
   generateScript(source: ReelSource, options: ScriptRequestOptions): Promise<{ value: ReelScript; usage: TechnicalUsage[] }>;
   /** Generates one 9:16 still (metered internally through ImageGenerationMetering). */
   generateSceneImage(input: { job: RenderJob; context: ReelContext; index: number; visualBrief: string; voiceover: string }): Promise<{ stored: StoredArtifact; costUsd: number }>;
-  synthesize(text: string, tone: string | null, policy: ReelDurationPolicy): Promise<{ value: { audio: Uint8Array; model: string; voice: string }; usage: TechnicalUsage[] }>;
+  cinematic?: {
+    submit(input: { prompt: string; seconds: number; quote: CinematicQuote; quotedCostUsd: number }): Promise<string>;
+    collect(job: RenderJob, index: number, requestId: string): Promise<StoredArtifact | null>;
+  };
+  synthesize(text: string, tone: string | null, policy: ReelDurationPolicy): Promise<{
+    value: { audio: Uint8Array; model: string; voice: string; mimeType?: "audio/wav"; matchedScript?: boolean };
+    usage: TechnicalUsage[];
+  }>;
   store(job: RenderJob, name: string, body: Uint8Array, contentType: string): Promise<StoredArtifact>;
   fetchArtifact(url: string): Promise<Uint8Array>;
   saveStep(job: RenderJob, patch: { step: ReelStep; stepsCompleted: number; artifacts: ReelArtifacts; costDeltaUsd: number }): Promise<void>;
@@ -127,6 +140,12 @@ export function sceneDurations(script: ReelScript, narrationSeconds: number, tai
   return durations.map((value) => Number((value * scale).toFixed(3)));
 }
 
+function visualCostReserve(job: RenderJob, scenes: number, policy: ReelDurationPolicy) {
+  return job.cinematic
+    ? cinematicVisualReserveUsd(policy.maxSeconds, scenes, job.cinematic.rateUsd)
+    : scenes * REEL_COST_RESERVE_USD.image;
+}
+
 /** Persists money already spent before a deterministic stop, so job cost always matches usage. */
 async function stopAfterSpend(job: RenderJob, deps: ReelDeps, artifacts: ReelArtifacts, spentUsd: number, error: ReelPipelineError): Promise<never> {
   if (spentUsd > 0) {
@@ -142,14 +161,14 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
   if (job.artifacts.script) return { artifacts: job.artifacts, cost: 0 }; // resume: already paid and persisted
   const policy = jobDurationPolicy(job);
   const targets = scriptTargets(policy);
-  const worstRest = targets.maxScenes * REEL_COST_RESERVE_USD.image + REEL_COST_RESERVE_USD.voice;
+  const worstRest = visualCostReserve(job, targets.maxScenes, policy) + REEL_COST_RESERVE_USD.voice;
   // Worst case includes one corrective rewrite of the script.
   assertWithinJobCap(job, 2 * REEL_COST_RESERVE_USD.script + worstRest, capUsd);
   const request = (idempotencyKey: string, feedback: string | null) => deps.metered({
     capability: "ai.reel.script",
     idempotencyKey,
     estimatedUsd: REEL_COST_RESERVE_USD.script,
-    run: () => deps.generateScript(context.source, { policy, feedback }),
+    run: () => deps.generateScript(context.source, { policy, feedback, cinematic: Boolean(job.cinematic) }),
     encode: (script) => ({ script }),
     decode: (cached) => cached.script as ReelScript,
   });
@@ -182,8 +201,8 @@ async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelContext, ca
   const existing = job.artifacts.voice;
   if (existing?.blocked) throw new ReelPipelineError(existing.blocked.code, false, existing.blocked.message);
   if (existing) return { artifacts: job.artifacts, cost: 0 }; // resume: already paid and persisted
-  assertWithinJobCap(job, REEL_COST_RESERVE_USD.voice + script.scenes.length * REEL_COST_RESERVE_USD.image, capUsd);
-  const text = narrationText(script);
+  assertWithinJobCap(job, REEL_COST_RESERVE_USD.voice + visualCostReserve(job, script.scenes.length, policy), capUsd);
+  const text = script.scenes.map((scene) => scene.voiceover.trim()).join("\n\n");
   const result = await deps.metered<ReelVoiceArtifact>({
     capability: "ai.voice.tts",
     idempotencyKey: `reel-tts:v1:${job.id}`,
@@ -194,25 +213,29 @@ async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelContext, ca
       const spoken = await deps.synthesize(text, context.source.tone, policy);
       const dir = mkdtempSync(join(tmpdir(), "reel-voice-"));
       try {
-        const rawPath = join(dir, "voice-raw.mp3");
+        const rawPath = join(dir, spoken.value.mimeType === "audio/wav" ? "voice-raw.wav" : "voice-raw.mp3");
         writeFileSync(rawPath, spoken.value.audio);
         const rawSeconds = await probeAudioSeconds(rawPath);
         const fit = planVoiceFit(rawSeconds, policy);
         let audio = spoken.value.audio;
+        let mimeType: string = spoken.value.mimeType ?? "audio/mpeg";
         let seconds = rawSeconds;
         if (fit.action === "SPEED_UP") {
           const fittedPath = join(dir, "voice.mp3");
           await changeAudioTempo(rawPath, fittedPath, fit.tempo);
           audio = new Uint8Array(readFileSync(fittedPath));
+          mimeType = "audio/mpeg";
           seconds = await probeAudioSeconds(fittedPath);
         }
-        const stored = await deps.store(job, "voice.mp3", audio, "audio/mpeg");
+        const stored = await deps.store(job, mimeType === "audio/wav" ? "voice.wav" : "voice.mp3", audio, mimeType);
         const usage = spoken.usage.map((event) => ({ ...event, costUsd: event.costUsd ?? estimateTtsCostUsd(rawSeconds, text.length), metadata: { ...(event.metadata ?? {}), seconds: rawSeconds, ...(event.costUsd == null ? { cost_basis: TTS_COST_BASIS, rates_verified_at: TTS_RATES.verifiedAt } : {}) } }));
         const value: ReelVoiceArtifact = {
           ...stored, seconds, rawSeconds, model: spoken.value.model, voice: spoken.value.voice,
           tempo: fit.action === "SPEED_UP" ? fit.tempo : 1,
           tailSeconds: fit.action === "BLOCK" ? REEL_TAIL_SECONDS : fit.tailSeconds,
-          ...(fit.action === "BLOCK" ? { blocked: { code: fit.code, message: fit.message } } : {}),
+          ...(spoken.value.matchedScript === false
+            ? { blocked: { code: "REEL_VOICE_SCRIPT_MISMATCH", message: "La narrazione non corrisponde al copione." } }
+            : fit.action === "BLOCK" ? { blocked: { code: fit.code, message: fit.message } } : {}),
         };
         return { value, usage };
       } finally {
@@ -249,6 +272,66 @@ async function runVisuals(job: RenderJob, deps: ReelDeps, context: ReelContext, 
   return { artifacts: { ...job.artifacts, scenes: scenes.sort((a, b) => a.index - b.index) }, cost: 0 };
 }
 
+async function runCinematicVisuals(job: RenderJob, deps: ReelDeps, capUsd: number, deadlineAt: number) {
+  const provider = deps.cinematic;
+  const quote = job.cinematic;
+  const { script, voice } = job.artifacts;
+  if (!provider || !quote) throw new ReelPipelineError("REEL_CINEMATIC_NOT_CONFIGURED", false);
+  if (!script || !voice || voice.blocked) throw new ReelPipelineError("REEL_RENDER_INPUTS_MISSING", false);
+  const seconds = sceneDurations(script, voice.seconds, voice.tailSeconds).map(cinematicClipSeconds);
+  const requests = [...(job.artifacts.clipRequests ?? [])];
+  const scenes = [...(job.artifacts.scenes ?? [])];
+  const quoteFor = (index: number) => Number((seconds[index] * quote.rateUsd).toFixed(6));
+  const missing = script.scenes.map((_, index) => index).filter((index) => !requests.some((request) => request.index === index));
+  assertWithinJobCap(job, missing.reduce((sum, index) => sum + quoteFor(index), 0), capUsd);
+  async function save(costDeltaUsd = 0) {
+    const artifacts = { ...job.artifacts, scenes, clipRequests: requests };
+    await deps.saveStep(job, { step: "VISUALS", stepsCompleted: job.steps_completed, artifacts, costDeltaUsd });
+    job.artifacts = artifacts;
+    job.cost_usd += costDeltaUsd;
+  }
+  for (const index of missing) {
+    if (deps.now() + 40_000 > deadlineAt) return null;
+    const quotedCostUsd = quoteFor(index);
+    const result = await deps.metered({
+      capability: "visual.higgsfield.api",
+      costBucket: "HIGGSFIELD",
+      idempotencyKey: `reel-kling:v1:${job.id}:${index}`,
+      estimatedUsd: quotedCostUsd,
+      run: async () => {
+        const prompt = cinematicClipPrompt(script.scenes[index].visualBrief, script.scenes[index - 1]?.visualBrief, index === 0);
+        const requestId = await provider.submit({ prompt, seconds: seconds[index], quote, quotedCostUsd });
+        const value = { index, requestId, expiresAt: deps.now() + 40 * 60_000 };
+        return { value, usage: [{ operation: "REEL_KLING_CLIP", model: CINEMATIC_MODEL, inputTokens: null, outputTokens: null, costUsd: quotedCostUsd,
+          metadata: { cost_basis: "CONFIGURED_UPPER_ESTIMATE", clip_seconds: seconds[index], provider_request_id: requestId } }] };
+      },
+      encode: (request) => request,
+      decode: (cached) => cached as (typeof requests)[number],
+    });
+    requests.push(result.value);
+    // Saving a recovered provider request also restores its quote if the worker stopped after meter commit.
+    await save(quotedCostUsd);
+  }
+  for (const request of requests) {
+    if (scenes.some((scene) => scene.index === request.index)) continue;
+    if (deps.now() >= request.expiresAt) throw new ReelPipelineError("REEL_CINEMATIC_PROVIDER_TIMEOUT", false);
+    if (deps.now() + 60_000 > deadlineAt) return null;
+    const stored = await provider.collect(job, request.index, request.requestId);
+    if (!stored) continue;
+    scenes.push({ ...stored, index: request.index, kind: "VIDEO" });
+    await save();
+  }
+  if (scenes.length !== script.scenes.length) return null;
+  return { artifacts: { ...job.artifacts, scenes: scenes.sort((a, b) => a.index - b.index) }, cost: 0 };
+}
+
+export async function assertCinematicMotion(path: string, seconds: number) {
+  const result = await runMediaBinary("ffmpeg", ["-hide_banner", "-v", "error", "-t", String(seconds), "-i", path, "-an",
+    "-vf", "fps=2,scale=96:170,signalstats,metadata=print:key=lavfi.signalstats.YDIF:file=-", "-f", "null", "-"], { timeoutMs: 25_000 });
+  const changed = [...result.stdout.matchAll(/lavfi\.signalstats\.YDIF=([\d.]+)/g)].filter((match) => Number(match[1]) > 0.6).length;
+  if (result.code !== 0 || changed < 2) throw new ReelPipelineError("REEL_CINEMATIC_MOTION_MISSING", false);
+}
+
 async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
   const { script, scenes, voice } = job.artifacts;
   if (!script || !scenes || scenes.length !== script.scenes.length || !voice) throw new ReelPipelineError("REEL_RENDER_INPUTS_MISSING", false);
@@ -256,16 +339,33 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
   try {
     const tail = voice.tailSeconds ?? REEL_TAIL_SECONDS;
     const durations = sceneDurations(script, voice.seconds, tail);
-    const renderScenes = [];
+    const renderScenes: ReelSceneInput[] = [];
     for (const scene of scenes) {
-      const path = join(dir, `scene-${scene.index}.png`);
+      const path = join(dir, `scene-${scene.index}.${scene.kind === "VIDEO" ? "mp4" : "png"}`);
       writeFileSync(path, await deps.fetchArtifact(scene.url));
-      renderScenes.push({ imagePath: path, durationSeconds: durations[scene.index] });
+      const durationSeconds = durations[scene.index];
+      if (scene.kind === "VIDEO") {
+        const input = await probeReel(path);
+        if (!input.videoCodec || input.height < 720 || Math.abs(input.width / input.height - 9 / 16) > 0.04 || input.durationSeconds < durationSeconds - 0.06)
+          throw new ReelPipelineError("REEL_CINEMATIC_CLIP_INVALID", false);
+        await assertCinematicMotion(path, durationSeconds);
+        renderScenes.push({ videoPath: path, durationSeconds });
+      } else {
+        if (job.cinematic) throw new ReelPipelineError("REEL_CINEMATIC_CLIP_INVALID", false);
+        renderScenes.push({ imagePath: path, durationSeconds });
+      }
     }
-    const audioPath = join(dir, "voice.mp3");
+    const audioPath = join(dir, voice.contentType === "audio/wav" ? "voice.wav" : "voice.mp3");
     writeFileSync(audioPath, await deps.fetchArtifact(voice.url));
     const narrationLoudness = await measureLoudness(audioPath);
-    const cues = timeCaptionCues(splitCaptionCues(narrationText(script)), voice.seconds);
+    let sceneStart = 0;
+    const cues = script.scenes.flatMap((scene, index) => {
+      const start = sceneStart;
+      const speechSeconds = Math.min(durations[index], voice.seconds - start);
+      sceneStart += durations[index];
+      if (speechSeconds <= 0) return [];
+      return timeCaptionCues(splitCaptionCues(scene.voiceover), speechSeconds).map((cue) => ({ ...cue, start: start + cue.start, end: start + cue.end }));
+    });
     const captions = [];
     for (const [index, cue] of cues.entries()) {
       const pngPath = join(dir, `caption-${index}.png`);
@@ -276,10 +376,22 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
     const rendered = await renderReel({ scenes: renderScenes, captions, audioPath, outputPath, loudnorm: loudnormFilter(narrationLoudness) });
     const probe = await probeReel(outputPath);
     const finalLoudness = await measureLoudness(outputPath);
-    const coverPath = join(dir, "cover.png");
-    await extractFrame(outputPath, Math.min(1, probe.durationSeconds / 2), coverPath);
+    const first = renderScenes[0];
+    const coverPath = "videoPath" in first ? join(dir, "cover.png") : first.imagePath;
+    if ("videoPath" in first) await extractFrame(first.videoPath, 0.6, coverPath);
+    let coverBytes = readFileSync(coverPath);
+    if (script.coverText.trim()) {
+      try {
+        const coverGraphic = await composeDeterministicTypography({ backgroundPngBase64: coverBytes.toString("base64"), width: 1080, height: 1920,
+          brand: context.source.profileName, headline: script.coverText, style: { layout: "BOTTOM_GRADIENT", accentColor: context.brandAccent ?? undefined } });
+        coverBytes = Buffer.from(coverGraphic.base64, "base64");
+      } catch (error) {
+        if (!(error instanceof TypographyPreflightError)) throw error;
+        // A cover with unusable typography should never mask or block an otherwise valid cut.
+      }
+    }
     const video = await deps.store(job, "reel.mp4", readFileSync(outputPath), "video/mp4");
-    const cover = await deps.store(job, "cover.png", readFileSync(coverPath), "image/png");
+    const cover = await deps.store(job, "cover.png", coverBytes, "image/png");
     return {
       artifacts: {
         ...job.artifacts,
@@ -318,22 +430,27 @@ function runQa(job: RenderJob) {
 
 export type AdvanceResult =
   | { state: "READY_FOR_REVIEW"; outputVariantId: string; videoAssetId: string }
-  | { state: "RUNNING"; step: ReelStep; reason: "DEADLINE" };
+  | { state: "RUNNING"; step: ReelStep; reason: "DEADLINE" | "WAITING_FOR_CLIPS" };
 
 /** Runs steps until done or until the deadline would be exceeded by the next heavy step. */
 export async function advanceRenderJob(job: RenderJob, deps: ReelDeps, options: { deadlineAt: number; reserveMs?: Partial<Record<ReelStep, number>>; maxCostUsd?: number }): Promise<AdvanceResult> {
-  const capUsd = options.maxCostUsd ?? DEFAULT_REEL_JOB_MAX_COST_USD;
+  const capUsd = job.cinematic?.capUsd ?? options.maxCostUsd ?? DEFAULT_REEL_JOB_MAX_COST_USD;
   const reserve: Record<ReelStep, number> = { SCRIPT: 60_000, VOICE: 45_000, VISUALS: 90_000, AVATAR: 0, RENDER: 150_000, QA: 10_000, DONE: 0, ...(options.reserveMs ?? {}) };
   if (job.step === "AVATAR") throw new ReelPipelineError("FACELESS_JOB_STEP_INVALID", false);
+  if (job.cinematic && !deps.cinematic && ["SCRIPT", "VOICE", "VISUALS"].includes(job.step))
+    throw new ReelPipelineError("REEL_CINEMATIC_NOT_CONFIGURED", false);
   const context = await deps.loadContext(job);
   while (job.step !== "DONE") {
     if (deps.now() + reserve[job.step] > options.deadlineAt) return { state: "RUNNING", step: job.step, reason: "DEADLINE" };
     const step = job.step;
     const outcome = step === "SCRIPT" ? await runScript(job, deps, context, capUsd)
       : step === "VOICE" ? await runVoice(job, deps, context, capUsd)
-      : step === "VISUALS" ? await runVisuals(job, deps, context, capUsd)
+      : step === "VISUALS" ? job.cinematic
+        ? await runCinematicVisuals(job, deps, capUsd, options.deadlineAt)
+        : await runVisuals(job, deps, context, capUsd)
       : step === "RENDER" ? await runRender(job, deps, context)
       : runQa(job);
+    if (!outcome) return { state: "RUNNING", step, reason: "WAITING_FOR_CLIPS" };
     const following = nextStep(step);
     const stepsCompleted = Math.min(job.steps_completed + 1, job.steps_total);
     await deps.saveStep(job, { step: following, stepsCompleted, artifacts: outcome.artifacts, costDeltaUsd: outcome.cost });

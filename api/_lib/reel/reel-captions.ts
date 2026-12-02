@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
-import { Resvg, initWasm } from "@resvg/resvg-wasm";
+import { Resvg } from "@resvg/resvg-wasm";
+import { prepareDeterministicRenderer } from "../deterministic-text-compositor.js";
 import { woffToSfnt } from "../woff-to-sfnt.js";
 
 /**
@@ -144,18 +145,11 @@ export function timeCaptionCues(cues: string[], narrationSeconds: number, leadIn
   });
 }
 
-let resvgReady: Promise<void> | null = null;
 let fontCache: { regular: Uint8Array; bold: Uint8Array } | null = null;
 const require = createRequire(import.meta.url);
 
 async function renderer() {
-  resvgReady ??= initWasm(readFileSync(require.resolve("@resvg/resvg-wasm/index_bg.wasm"))).catch((error: unknown) => {
-    // The image compositor may have initialised the same wasm module in this process.
-    if (error instanceof Error && /already initialized/i.test(error.message)) return;
-    resvgReady = null;
-    throw error;
-  });
-  await resvgReady;
+  await prepareDeterministicRenderer();
   fontCache ??= {
     regular: await woffToSfnt(new Uint8Array(readFileSync(require.resolve("@fontsource/inter/files/inter-latin-400-normal.woff")))),
     bold: await woffToSfnt(new Uint8Array(readFileSync(require.resolve("@fontsource/inter/files/inter-latin-700-normal.woff")))),

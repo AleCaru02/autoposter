@@ -2,12 +2,12 @@ import { REEL_HEIGHT, REEL_WIDTH } from "./reel-captions.js";
 import { runMediaBinary } from "./media-binaries.js";
 
 /**
- * Deterministic Reel assembly: one still per scene with a slow Ken Burns move,
+ * Deterministic assembly of video shots or editorial stills,
  * burned-in caption overlays, narration audio, H.264 High + AAC, 1080x1920, 30 fps, faststart.
  * Uses only filters available in FFmpeg 4.1 (zoompan, fade, concat, overlay, apad, loudnorm, atempo).
  * Audio is normalised for social playback (two-pass loudnorm, -14 LUFS, true peak -1.5 dBTP).
  */
-export type ReelSceneInput = { imagePath: string; durationSeconds: number };
+export type ReelSceneInput = ({ imagePath: string } | { videoPath: string }) & { durationSeconds: number };
 export type ReelCaptionInput = { pngPath: string; start: number; end: number };
 export type ReelRenderInput = {
   scenes: ReelSceneInput[];
@@ -33,7 +33,7 @@ export function reelTotalSeconds(scenes: ReelSceneInput[]) {
 
 export function validateReelRenderInput(input: ReelRenderInput) {
   if (!input.scenes.length || input.scenes.length > 12) throw new Error("REEL_SCENES_INVALID");
-  if (input.scenes.some((scene) => !Number.isFinite(scene.durationSeconds) || scene.durationSeconds < 1 || scene.durationSeconds > 20)) throw new Error("REEL_SCENE_DURATION_INVALID");
+  if (input.scenes.some((scene) => !Number.isFinite(scene.durationSeconds) || scene.durationSeconds < 0.9 || scene.durationSeconds > ("videoPath" in scene ? 30 : 20))) throw new Error("REEL_SCENE_DURATION_INVALID");
   const total = reelTotalSeconds(input.scenes);
   if (total < REEL_MIN_SECONDS || total > REEL_MAX_SECONDS) throw new Error("REEL_DURATION_INVALID");
   if (input.captions.length > 80) throw new Error("REEL_CAPTIONS_INVALID");
@@ -44,8 +44,9 @@ export function buildReelFfmpegArgs(input: ReelRenderInput): string[] {
   validateReelRenderInput(input);
   const fps = input.fps ?? REEL_FPS;
   const total = reelTotalSeconds(input.scenes);
+  const cinematic = input.scenes.every((scene) => "videoPath" in scene);
   const args = ["-hide_banner", "-loglevel", "error", "-y"];
-  for (const scene of input.scenes) args.push("-i", scene.imagePath);
+  for (const scene of input.scenes) args.push("-i", "videoPath" in scene ? scene.videoPath : scene.imagePath);
   const audioIndex = input.scenes.length;
   args.push("-i", input.audioPath);
   const captionBase = audioIndex + 1;
@@ -54,14 +55,11 @@ export function buildReelFfmpegArgs(input: ReelRenderInput): string[] {
   const filters: string[] = [];
   input.scenes.forEach((scene, index) => {
     const frames = Math.max(1, Math.round(scene.durationSeconds * fps));
-    const zoomIn = index % 2 === 0;
-    const zoomExpr = zoomIn ? `min(1+0.10*on/${frames},1.10)` : `max(1.10-0.10*on/${frames},1.0)`;
-    const fadeOut = Math.max(scene.durationSeconds - 0.25, 0);
-    filters.push(
-      `[${index}:v]scale=${REEL_WIDTH * 2}:${REEL_HEIGHT * 2}:force_original_aspect_ratio=increase,crop=${REEL_WIDTH * 2}:${REEL_HEIGHT * 2},`
-      + `zoompan=z='${zoomExpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${REEL_WIDTH}x${REEL_HEIGHT}:fps=${fps},`
-      + `setsar=1,format=yuv420p${index > 0 ? ",fade=t=in:st=0:d=0.25" : ""},fade=t=out:st=${seconds(fadeOut)}:d=0.25[v${index}]`,
-    );
+    const motion = "videoPath" in scene
+      ? `scale=${REEL_WIDTH}:${REEL_HEIGHT}:force_original_aspect_ratio=increase,crop=${REEL_WIDTH}:${REEL_HEIGHT},fps=${fps},eq=contrast=1.025:saturation=0.96`
+      : stillMotion(index, frames, fps);
+    const finalFade = index === input.scenes.length - 1 ? `,fade=t=out:st=${seconds(scene.durationSeconds - 0.2)}:d=0.2` : "";
+    filters.push(`[${index}:v]${motion},trim=end_frame=${frames},setpts=PTS-STARTPTS,setsar=1,format=yuv420p${finalFade}[v${index}]`);
   });
   filters.push(`${input.scenes.map((_, index) => `[v${index}]`).join("")}concat=n=${input.scenes.length}:v=1:a=0[base0]`);
   let last = "base0";
@@ -71,7 +69,16 @@ export function buildReelFfmpegArgs(input: ReelRenderInput): string[] {
     last = next;
   });
   filters.push(`[${last}]format=yuv420p[vout]`);
-  filters.push(`[${audioIndex}:a]${input.loudnorm ? `${input.loudnorm},` : ""}aresample=48000,apad,atrim=0:${total}[aout]`);
+  const voiceLabel = cinematic && input.scenes.length >= 3 ? "voice" : "aout";
+  filters.push(`[${audioIndex}:a]${input.loudnorm ? `${input.loudnorm},` : ""}aresample=48000,apad,atrim=0:${total}[${voiceLabel}]`);
+  if (voiceLabel === "voice") {
+    // A restrained sound bridge starts just before the cut into the central beat.
+    // Both streams are padded to the same length so FFmpeg 4.1 keeps a constant mix gain.
+    const beat = input.scenes.slice(0, Math.floor(input.scenes.length / 2)).reduce((sum, scene) => sum + scene.durationSeconds, 0);
+    const delayMs = Math.round((beat - 0.18) * 1000);
+    filters.push(`anoisesrc=r=48000:d=0.38:c=pink:s=27,highpass=f=180,lowpass=f=1100,afade=t=in:d=0.16,afade=t=out:st=0.17:d=0.21,volume=-32dB,adelay=${delayMs},apad,atrim=0:${total}[bridge]`);
+    filters.push("[voice][bridge]amix=inputs=2:duration=first:dropout_transition=0,volume=2[aout]");
+  }
 
   args.push(
     "-filter_complex", filters.join(";"),
@@ -83,6 +90,19 @@ export function buildReelFfmpegArgs(input: ReelRenderInput): string[] {
     input.outputPath,
   );
   return args;
+}
+
+function stillMotion(index: number, frames: number, fps: number) {
+  const progress = `(0.5-0.5*cos(PI*on/${frames}))`;
+  const moves = [
+    { zoom: `1.03+0.12*${progress}`, x: "0.5", y: "0.46" },
+    { zoom: "1.14", x: `0.18+0.64*${progress}`, y: "0.5" },
+    { zoom: `1.17-0.12*${progress}`, x: "0.5", y: "0.55" },
+    { zoom: "1.14", x: "0.55", y: `0.2+0.6*${progress}` },
+  ];
+  const { zoom, x, y } = moves[index % moves.length];
+  return `scale=${REEL_WIDTH * 2}:${REEL_HEIGHT * 2}:force_original_aspect_ratio=increase,crop=${REEL_WIDTH * 2}:${REEL_HEIGHT * 2},`
+    + `zoompan=z='${zoom}':x='(iw-iw/zoom)*(${x})':y='(ih-ih/zoom)*(${y})':d=${frames}:s=${REEL_WIDTH}x${REEL_HEIGHT}:fps=${fps}`;
 }
 
 /** Speeds narration up without changing pitch (atempo), re-encoded as MP3. */

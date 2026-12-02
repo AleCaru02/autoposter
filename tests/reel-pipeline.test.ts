@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runMediaBinary } from "../api/_lib/reel/media-binaries.js";
-import { advanceRenderJob, ReelPipelineError, sceneDurations, type ReelDeps, type RenderJob, type StoredArtifact } from "../api/_lib/reel/reel-pipeline.js";
+import { advanceRenderJob, assertCinematicMotion, ReelPipelineError, sceneDurations, type ReelDeps, type RenderJob, type StoredArtifact } from "../api/_lib/reel/reel-pipeline.js";
+import { authorizeCinematicQuote, cinematicClipSeconds, cinematicMaxUsd } from "../api/_lib/reel/reel-cinematic.js";
 import { unsupportedScriptClaims, validateReelScript, type ReelScript, type ReelSource } from "../api/_lib/reel/reel-script.js";
 import { classifyRenderError } from "../api/_lib/reel/render-jobs.js";
 
@@ -132,7 +133,40 @@ try {
   const badDeps: ReelDeps = { ...deps, generateScript: async () => ({ value: { ...structuredClone(script), caption: "Più 40% di prenotazioni garantito." }, usage: [] }) };
   await assert.rejects(advanceRenderJob(bad, badDeps, { deadlineAt: Number.POSITIVE_INFINITY }), (error: unknown) => error instanceof ReelPipelineError && error.code === "REEL_SCRIPT_REJECTED" && !error.retryable);
 
+  const rateUsd = 0.2;
+  const capUsd = cinematicMaxUsd(job.duration!, rateUsd);
+  const config = { rateUsd, maxUsd: capUsd, hosts: ["media.example.com"] };
+  assert.throws(() => authorizeCinematicQuote(config, job.duration, capUsd - 0.01), /REEL_CINEMATIC_BUDGET_NOT_APPROVED/);
+  assert.deepEqual(authorizeCinematicQuote(config, job.duration, capUsd), { rateUsd, capUsd });
+  const clipPath = join(dir, "clip.mp4");
+  const frozenPath = join(dir, "frozen.mp4");
+  for (const [pattern, target] of [["testsrc2", clipPath], ["color=c=red", frozenPath]]) {
+    const filter = pattern === "testsrc2" ? "testsrc2=size=540x960:rate=30" : "color=c=red:size=540x960:rate=30";
+    assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", filter, "-t", "5", "-c:v", "libx264", "-preset", "ultrafast", target], { timeoutMs: 30_000 })).code, 0);
+  }
+  await assert.rejects(assertCinematicMotion(frozenPath, 4), /REEL_CINEMATIC_MOTION_MISSING/);
+  const movingJob: RenderJob = { ...job, id: "88888888-8888-4888-8888-888888888888", cinematic: { rateUsd, capUsd }, step: "VISUALS",
+    steps_completed: 2, cost_usd: 0.08, artifacts: { script, voice: job.artifacts.voice } };
+  let canCollect = false;
+  const submitted: number[] = [];
+  const cinematicDeps: ReelDeps = { ...deps, generateSceneImage: async () => { throw new Error("unexpected still"); }, cinematic: {
+    async submit({ prompt, seconds }) { assert.match(prompt, /vertical 9:16/); submitted.push(seconds); return `request-${submitted.length}`; },
+    async collect(renderJob, index) { return canCollect ? store(renderJob, `clip-${index}.mp4`, readFileSync(clipPath), "video/mp4") : null; },
+  } };
+  assert.deepEqual(await advanceRenderJob(movingJob, cinematicDeps, { deadlineAt: Infinity }), { state: "RUNNING", step: "VISUALS", reason: "WAITING_FOR_CLIPS" });
+  assert.deepEqual(submitted, sceneDurations(script, movingJob.artifacts.voice!.seconds, movingJob.artifacts.voice!.tailSeconds).map(cinematicClipSeconds));
+  const paidSoFar = movingJob.cost_usd;
+  assert.equal(movingJob.artifacts.clipRequests?.length, 4);
+  canCollect = true;
+  const resumed = structuredClone(movingJob);
+  assert.equal((await advanceRenderJob(resumed, cinematicDeps, { deadlineAt: Infinity })).state, "READY_FOR_REVIEW");
+  assert.equal(submitted.length, 4, "resuming only polls existing provider jobs");
+  assert.equal(resumed.cost_usd, paidSoFar, "polling does not duplicate provider charges");
+  assert.equal(resumed.artifacts.scenes?.every((scene) => scene.kind === "VIDEO"), true);
+  assert.ok(resumed.artifacts.cover?.sizeBytes);
+
   console.log(`PASS reel pipeline: 5 step reali, ripresa idempotente, nessun doppio costo, QA tecnico ${job.artifacts.video.probe.durationSeconds}s, script inventati bloccati.`);
+  console.log("PASS cinematic Reel: clips with actual motion, frozen video rejected, approved cap, resume without resubmitting, output and cover in review.");
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

@@ -8,7 +8,7 @@ export type ImageSocialFormat = "POST" | "CAROUSEL" | "STORY";
 export type ImageSocialProvider = "INSTAGRAM" | "FACEBOOK" | "LINKEDIN" | "GBP";
 export const FINAL_IMAGE_MODEL = "gpt-image-2.5-sunburst" as const;
 export const DRAFT_IMAGE_MODEL = "gpt-image-2.5-flare" as const;
-export const IMAGE_PROMPT_VERSION = "2026-10-11-images-2.5" as const;
+export const IMAGE_PROMPT_VERSION = "2026-12-02-images-2.5" as const;
 
 export type FinalImageModel = typeof FINAL_IMAGE_MODEL;
 export type ImageQuality = "high" | "xhigh" | "max";
@@ -110,7 +110,7 @@ export function buildImageGuardrails(options: Omit<GenerateImageOptions, "apiKey
   const colors = cleanList(options.brandColors, 8, 64);
   const fonts = cleanList(options.brandFonts, 6, 100);
   const storySafety = options.format === "STORY"
-    ? "STORY: mantieni testo e soggetto essenziali nella zona centrale, con ampio respiro sopra e sotto per l'interfaccia social e margini laterali sufficienti per un successivo ritaglio 9:16."
+    ? "STORY: mantieni l'azione principale nella zona centrale del fotogramma, lontana dal 14% superiore e dal 20% inferiore; usa quei margini come contesto sacrificabile nel ritaglio e sotto i controlli social."
     : "POST/CAROUSEL: mantieni headline, soggetto ed elementi essenziali ad almeno circa l'8% dai bordi e leggibili in anteprima mobile.";
   return [
     "VINCOLI VISIVI OBBLIGATORI:",

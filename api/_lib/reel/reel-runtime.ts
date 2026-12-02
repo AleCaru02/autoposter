@@ -7,11 +7,46 @@ import { loadEditorialProfile, loadProfileBrandContext } from "../personal-brand
 import { CapabilityMeter } from "./capability-meter.js";
 import { generateReelScript } from "./reel-script.js";
 import { synthesizeNarration } from "./openai-tts.js";
+import { synthesizeRealtimeNarration } from "./openai-realtime-voice.js";
 import { fetchArtifact, storeReelArtifact } from "./reel-storage.js";
 import { finalizeRenderJob, saveRenderStep } from "./render-jobs.js";
 import { ReelPipelineError, type Metered, type ReelContext, type ReelDeps, type RenderJob } from "./reel-pipeline.js";
+import { cinematicConfig } from "./reel-cinematic.js";
+import { pollHiggsfieldReel, submitHiggsfieldReel } from "../reel-video-provider.js";
 
-export type ReelRuntimeEnv = { DATABASE_URL?: string; OPENAI_API_KEY?: string; BLOB_READ_WRITE_TOKEN?: string };
+export type ReelRuntimeEnv = Record<string, string | undefined>;
+
+async function downloadCinematicClip(rawUrl: string, hosts: string[]) {
+  const url = new URL(rawUrl);
+  if (url.protocol !== "https:" || url.port || url.username || url.password || !hosts.includes(url.hostname))
+    throw new ReelPipelineError("REEL_CINEMATIC_MEDIA_HOST_UNTRUSTED", false);
+  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(35_000) })
+    .catch(() => { throw new ReelPipelineError("REEL_CINEMATIC_DOWNLOAD_FAILED", true); });
+  if (!response.ok || !response.body) throw new ReelPipelineError("REEL_CINEMATIC_DOWNLOAD_FAILED", response.status === 429 || response.status >= 500);
+  const maxBytes = 32_000_000;
+  const mimeType = response.headers.get("content-type")?.split(";", 1)[0].trim();
+  if ((mimeType && !["video/mp4", "application/octet-stream"].includes(mimeType)) || Number(response.headers.get("content-length")) > maxBytes) {
+    await response.body.cancel().catch(() => undefined);
+    throw new ReelPipelineError("REEL_CINEMATIC_CLIP_INVALID", false);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) throw new ReelPipelineError("REEL_CINEMATIC_CLIP_INVALID", false);
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const data = Buffer.concat(chunks, bytes);
+  if (data.length < 12 || data.toString("ascii", 4, 8) !== "ftyp") throw new ReelPipelineError("REEL_CINEMATIC_CLIP_INVALID", false);
+  return data;
+}
 
 function base64ToBytes(value: string) {
   return new Uint8Array(Buffer.from(value, "base64"));
@@ -58,6 +93,7 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
   const sql = neon(env.DATABASE_URL);
   const budget = new ActivityBudgetEngine(env.DATABASE_URL);
   const apiKey = env.OPENAI_API_KEY;
+  const cinematic = cinematicConfig(env);
   let profileCache: { id: string; profile: Awaited<ReturnType<typeof loadEditorialProfile>>; brand: Awaited<ReturnType<typeof loadProfileBrandContext>> } | null = null;
 
   async function profileContext(profileId: string) {
@@ -78,13 +114,13 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
     if (reservation.status === "IN_PROGRESS") throw new ReelPipelineError("REEL_STEP_IN_PROGRESS", true);
     if (reservation.status === "RELEASED") throw new ReelPipelineError(reservation.failureCode, false);
     const eventId = reservation.eventId;
-    const preflight = await budget.preflight({ profileId: job.profile_id, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: input.estimatedUsd, costBucket: "OTHER_AI" });
+    const preflight = await budget.preflight({ profileId: job.profile_id, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: input.estimatedUsd, costBucket: input.costBucket ?? "OTHER_AI" });
     if (!preflight.allowed) {
       await meter.release(eventId, preflight.reason ?? "AI_BUDGET_HARD_STOP");
       throw new ReelPipelineError(preflight.reason ?? "AI_BUDGET_HARD_STOP", false);
     }
     try {
-      await meter.markProviderStarted(eventId);
+      await meter.markProviderStarted(eventId, input.costBucket === "HIGGSFIELD" ? input.estimatedUsd : undefined);
     } catch (error) {
       await meter.release(eventId, error instanceof Error ? error.message : "PROVIDER_COST_BUDGET_REACHED");
       throw new ReelPipelineError("PROVIDER_COST_BUDGET_REACHED", false);
@@ -115,7 +151,7 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
     },
     metered,
     async generateScript(source, options) {
-      const result = await generateReelScript({ apiKey, source, policy: options.policy, feedback: options.feedback });
+      const result = await generateReelScript({ apiKey, source, ...options });
       return { value: result.script, usage: [{ operation: "REEL_SCRIPT", model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: result.costUsd, metadata: { response_id: result.responseId } }] };
     },
     async generateSceneImage({ job, context, index, visualBrief, voiceover }) {
@@ -166,7 +202,30 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
       const costUsd = image.technicalEvents.reduce((sum, event) => sum + (event.costUsd ?? 0), 0) || 0.25;
       return { stored, costUsd };
     },
+    cinematic: cinematic ? {
+      async submit({ prompt, seconds, quote, quotedCostUsd }) {
+        if (cinematic.rateUsd > quote.rateUsd || quote.capUsd > cinematic.maxUsd)
+          throw new ReelPipelineError("REEL_CINEMATIC_QUOTE_CHANGED", false);
+        const job = await submitHiggsfieldReel({ env, clip: {
+          prompt, durationSeconds: seconds, resolution: "1080p", quotedCostUsd, authorizedMaxCostUsd: quote.capUsd,
+        } });
+        return job.requestId;
+      },
+      async collect(job, index, requestId) {
+        const result = await pollHiggsfieldReel({ env, requestId });
+        if (result.status === "queued" || result.status === "in_progress") return null;
+        if (result.status !== "completed" || !result.videoUrl) throw new ReelPipelineError("REEL_CINEMATIC_PROVIDER_FAILED", false);
+        const bytes = await downloadCinematicClip(result.videoUrl, cinematic.hosts);
+        return storeReelArtifact({ profileId: job.profile_id, jobId: job.id, name: `scene-${index}.mp4`, body: bytes, contentType: "video/mp4", token: env.BLOB_READ_WRITE_TOKEN });
+      },
+    } : undefined,
     async synthesize(text, tone) {
+      if (env.REEL_VOICE_BACKEND === "realtime") {
+        const spoken = await synthesizeRealtimeNarration({ apiKey, text, tone, voice: env.OPENAI_REALTIME_VOICE });
+        return { value: { audio: spoken.audio, model: spoken.model, voice: spoken.voice, mimeType: "audio/wav", matchedScript: spoken.matchedScript },
+          usage: [{ operation: "REEL_TTS", model: spoken.model, inputTokens: spoken.usage.inputTokens, outputTokens: spoken.usage.outputTokens,
+            costUsd: spoken.usage.costUsd, metadata: { voice: spoken.voice, request_id: spoken.requestId, cost_basis: spoken.usage.costBasis } }] };
+      }
       const spoken = await synthesizeNarration({ apiKey, text, tone });
       return { value: { audio: spoken.audio, model: spoken.model, voice: spoken.voice }, usage: [{ operation: "REEL_TTS", model: spoken.model, inputTokens: null, outputTokens: null, costUsd: null, metadata: { voice: spoken.voice, characters: text.length, request_id: spoken.requestId } }] };
     },

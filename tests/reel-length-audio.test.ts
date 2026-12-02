@@ -10,6 +10,35 @@ import { breakPenalty, splitCaptionCues, wrapCaptionLines } from "../api/_lib/re
 import { loudnessQa, parseLoudnormJson } from "../api/_lib/reel/reel-probe.js";
 import { classifyRenderError, enqueueReelJob, RENDER_FUNCTION_MAX_DURATION_SECONDS, RENDER_LEASE_SECONDS, renderRetryBackoffSeconds } from "../api/_lib/reel/render-jobs.js";
 import { dispatchContinuation, MAX_CONTINUATION_HOPS, parseContinuationQuery, planContinuation } from "../api/_lib/reel/render-continuation.js";
+import { EventEmitter } from "node:events";
+import { synthesizeRealtimeNarration } from "../api/_lib/reel/openai-realtime-voice.js";
+
+const scriptExcerpt = "Guarda il dettaglio. È qui che cambia tutto.";
+async function realtimeFixture(transcript: string) {
+  const socket = Object.assign(new EventEmitter(), { send(payload: string) {
+    const event = JSON.parse(payload);
+    assert.equal(event.type, "response.create");
+    assert.equal(event.response.audio.output.voice, "marin");
+    assert.deepEqual(event.response.output_modalities, ["audio"]);
+    assert.equal(event.response.input[0].content[0].text, scriptExcerpt);
+  }, terminate() {} });
+  const spoken = synthesizeRealtimeNarration({ apiKey: "test-key", text: scriptExcerpt, connect: (url, options) => {
+    assert.match(url, /model=gpt-realtime-2\.1-mini$/);
+    assert.equal(options.followRedirects, false);
+    return socket;
+  } });
+  socket.emit("open");
+  socket.emit("message", JSON.stringify({ type: "response.output_audio.delta", delta: Buffer.alloc(48_000).toString("base64") }));
+  socket.emit("message", JSON.stringify({ type: "response.done", response: { status: "completed", id: "response-test", output: [{ content: [{ type: "output_audio", transcript }] }],
+    usage: { input_tokens: 100, output_tokens: 90, output_token_details: { audio_tokens: 80, text_tokens: 10 } } } }));
+  return spoken;
+}
+const realtime = await realtimeFixture(scriptExcerpt);
+assert.equal(Buffer.from(realtime.audio).toString("ascii", 0, 4), "RIFF");
+assert.equal(Buffer.from(realtime.audio).readUInt32LE(24), 24_000);
+assert.equal(realtime.matchedScript, true);
+assert.equal(realtime.usage.costUsd, 0.001684);
+assert.equal((await realtimeFixture("Guarda il dettaglio: qui cambia tutto, chiamaci subito.")).matchedScript, false);
 
 // ---------- 2. Duration policy ----------
 assert.deepEqual(resolveDurationPolicy({}), { minSeconds: 20, maxSeconds: 40, source: "DEFAULT" });

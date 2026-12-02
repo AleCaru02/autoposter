@@ -111,7 +111,7 @@ export function validateReelScript(script: ReelScript, source: ReelSource, polic
   return errors;
 }
 
-export type ScriptRequestOptions = { policy?: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">; feedback?: string | null };
+export type ScriptRequestOptions = { policy?: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">; feedback?: string | null; cinematic?: boolean };
 
 /** Length instructions sent to the model; the same numbers are enforced by validateReelScript. */
 export function scriptLengthInstructions(policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">) {
@@ -131,12 +131,14 @@ export async function generateReelScript(input: { apiKey: string; source: ReelSo
       reasoning: { effort: "low" },
       instructions: [
         `Sei un social media manager e video editor senior italiano. Trasformi un contenuto social GIÀ SCRITTO in uno script per un Reel verticale di ${policy.minSeconds}-${policy.maxSeconds} secondi.`,
-        "Struttura: hook nei primi 2 secondi (prima scena), scene di valore concreto, ultima scena con call to action. Ogni voiceover è 1-2 frasi brevi, parlate, naturali.",
+        "Apri con un gesto, una domanda precisa o una situazione riconoscibile nei primi due secondi. Costruisci un prima, una svolta e una conclusione utile, con una sola CTA. Ogni voiceover è uno o due periodi brevi, scritti per essere detti a una persona.",
         scriptLengthInstructions(policy),
         "Se la fonte è lunga, seleziona i punti più utili invece di comprimerli tutti: meglio meno concetti detti bene.",
-        "Lingua: italiano naturale, professionale e parlato, frasi brevi da leggere ad alta voce, niente elenchi puntati, niente emoji nel voiceover, niente hashtag nel voiceover.",
+        "Lingua: italiano contemporaneo parlato. Alterna frasi brevi e medie, usa punteggiatura per le pause e parole familiari. Niente premesse da presentatore, slogan generici, indicazioni di recitazione, emoji o hashtag nel voiceover.",
         "Regola critica: usa SOLO informazioni presenti nel contenuto sorgente. Non aggiungere numeri, prezzi, percentuali, risultati, recensioni, testimonianze, casi studio, nomi di clienti, esperienze personali o promesse non presenti nella fonte.",
-        "visualBrief: descrivi per ogni scena una singola immagine verticale 9:16 senza testo, coerente con il messaggio della scena e con il brand; nessuna persona reale riconoscibile, nessun logo di terzi, nessuna scritta nell'immagine.",
+        input.cinematic
+          ? "visualBrief: dirigi una ripresa video verticale 9:16. Per ogni scena indica soggetto, azione fisica dal primo all'ultimo fotogramma, scala del piano, movimento motivato di camera, luce e raccordo. Alterna macro, campo medio e apertura sul contesto. Mantieni materiali e trattamento della luce coerenti. Distribuisci voiceover e azione tra le scene in modo equilibrato. Nessun volto riconoscibile, logo o testo."
+          : "visualBrief: dirigi una foto verticale 9:16 per scena. Alterna scala, punto di vista e soggetto, mantenendo la stessa luce e palette. Ogni immagine deve aggiungere un dettaglio al racconto. Nessun volto riconoscibile, logo o testo.",
         "caption: caption Instagram per il Reel (max 1200 caratteri) coerente con lo script; hashtags: massimo 5, pertinenti, senza #. coverText: titolo di copertina di massimo 6 parole.",
         "Restituisci solo JSON conforme allo schema.",
         ...(input.feedback ? [`CORREZIONE RICHIESTA: ${input.feedback}`] : []),

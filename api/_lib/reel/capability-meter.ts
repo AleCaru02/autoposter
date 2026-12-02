@@ -50,8 +50,8 @@ export class CapabilityMeter {
     return { status: "RELEASED", eventId, failureCode: /^[A-Z][A-Z0-9_]{3,119}$/.test(reason) ? reason : "REEL_STEP_PREVIOUSLY_RELEASED" };
   }
 
-  markProviderStarted(eventId: string) {
-    return this.usage.markProviderStarted(eventId);
+  markProviderStarted(eventId: string, reserveUsd?: number) {
+    return this.usage.markProviderStarted(eventId, reserveUsd);
   }
 
   async persistUsage(profileId: string, eventId: string, events: TechnicalUsage[]) {

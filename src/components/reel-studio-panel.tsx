@@ -24,9 +24,11 @@ type RenderJobView = {
   output_qa_status: string | null;
   dry_run?: boolean;
   kind?: "REEL_FACELESS" | "REEL_AVATAR";
+  cinematic?: boolean;
 };
 type SourceVariant = { id: string; provider: string; format: string; hook: string | null; created_at: string };
-type Engine = { ready: boolean; missing: string[]; dryRunAvailable?: boolean };
+type Engine = { ready: boolean; missing: string[]; dryRunAvailable?: boolean; cinematicQuotes?: Record<string, number> };
+type ReelMode = "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
 
 /** Duration presets for a single Reel; "" keeps the profile default (20-40 s if not set). */
 const DURATION_PRESETS: Record<string, { label: string; minSeconds?: number; maxSeconds?: number }> = {
@@ -36,7 +38,7 @@ const DURATION_PRESETS: Record<string, { label: string; minSeconds?: number; max
   "30-60": { label: "Approfondito · 30–60 s", minSeconds: 30, maxSeconds: 60 },
 };
 
-const STEP_LABEL: Record<string, string> = { SCRIPT: "Script", VISUALS: "Immagini delle scene", VOICE: "Voce", AVATAR: "Avatar parlante", RENDER: "Montaggio video", QA: "Controllo qualità", DONE: "Completato" };
+const STEP_LABEL: Record<string, string> = { SCRIPT: "Sceneggiatura", VISUALS: "Materiale visivo", VOICE: "Voce", AVATAR: "Avatar parlante", RENDER: "Montaggio video", QA: "Controllo qualità", DONE: "Completato" };
 const STATE_LABEL: Record<RenderJobView["state"], string> = { QUEUED: "In coda", RUNNING: "In lavorazione", READY_FOR_REVIEW: "Pronto per la revisione", FAILED: "Non riuscito", BLOCKED: "Bloccato dal budget", CANCELED: "Annullato" };
 const MISSING_LABEL: Record<string, string> = {
   REEL_ENGINE_ENABLED: "attivazione del motore Reel (REEL_ENGINE_ENABLED)",
@@ -47,12 +49,18 @@ const MISSING_LABEL: Record<string, string> = {
 
 function errorMessage(code: string | null) {
   if (!code) return "Errore non specificato.";
+  if (code === "REEL_CINEMATIC_SOURCE_BUSY") return "Questo contenuto ha già un Reel di un altro tipo in lavorazione.";
+  if (code === "REEL_CINEMATIC_BUDGET_NOT_APPROVED" || code === "REEL_CINEMATIC_QUOTE_CHANGED") return "L'importo del Reel è cambiato. Aggiorna la pagina per vedere il nuovo tetto.";
+  if (code === "REEL_CINEMATIC_NOT_CONFIGURED" || code === "CAPABILITY_HIGGSFIELD_UNAVAILABLE") return "La generazione con clip video non è disponibile per questa attività.";
+  if (code === "REEL_CINEMATIC_CLIP_INVALID" || code === "REEL_CINEMATIC_MOTION_MISSING") return "Una clip non ha superato i controlli di formato, durata o movimento.";
+  if (code.startsWith("REEL_CINEMATIC_") || code.startsWith("REEL_PROVIDER_")) return "Il servizio video non ha completato tutte le riprese.";
   if (code.startsWith("AI_BUDGET") || code.includes("BUDGET")) return "Budget AI dell'attività esaurito: aumenta il limite o attendi il mese successivo.";
   if (code.startsWith("CAPABILITY_")) return "Limite mensile Reel raggiunto per questa attività.";
   if (code === "REEL_SCRIPT_REJECTED") return "Lo script conteneva dati non presenti nel contenuto originale ed è stato scartato. Nessun video prodotto.";
   if (code === "REEL_TECHNICAL_QA_FAILED") return "Il video non ha superato il controllo tecnico (formato, audio o durata).";
   if (code === "REEL_VOICE_TOO_LONG") return "La voce supera la durata massima scelta: il Reel è stato fermato prima di generare le immagini.";
   if (code === "REEL_VOICE_TOO_SHORT") return "La voce è più corta della durata minima scelta: il Reel è stato fermato prima di generare le immagini.";
+  if (code === "REEL_VOICE_SCRIPT_MISMATCH") return "La voce ha alterato il copione. Il Reel è stato fermato prima di generare il materiale visivo.";
   if (code === "OPENAI_TTS_CONNECT_FAILED") return "Non è stato possibile connettersi al servizio voce.";
   if (code === "OPENAI_TTS_TRANSPORT_UNCERTAIN") return "La connessione al servizio voce si è interrotta. Il passaggio è stato fermato per evitare un doppio addebito.";
   if (code === "REEL_STORAGE_UPLOAD_FAILED") return "Il salvataggio del materiale video è fallito. Il passaggio AI non viene ripetuto automaticamente.";
@@ -76,7 +84,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   const [sources, setSources] = useState<SourceVariant[]>([]);
   const [sourceId, setSourceId] = useState("");
   const [durationKey, setDurationKey] = useState("");
-  const [reelKind, setReelKind] = useState<"REEL_FACELESS" | "REEL_AVATAR">("REEL_FACELESS");
+  const [selectedMode, setSelectedMode] = useState<ReelMode | null>(null);
   const [avatarReady, setAvatarReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -98,7 +106,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   }, [profileId]);
 
   useEffect(() => {
-    setJobs([]); setEngine(null); setSourceId(""); setError(null);
+    setJobs([]); setEngine(null); setSourceId(""); setError(null); setSelectedMode(null); setDurationKey("");
     void refresh().catch(() => setEngine({ ready: false, missing: [] }));
     void neonClient.from("content_variants").select("id,provider,format,hook,created_at").eq("profile_id", profileId).in("format", ["POST", "STORY", "CAROUSEL"]).order("created_at", { ascending: false }).limit(20)
       .then((result) => { if (currentProfile.current === profileId && !result.error) setSources((result.data ?? []) as SourceVariant[]); });
@@ -111,17 +119,29 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     return () => window.clearInterval(timer);
   }, [active, refresh]);
 
+  const quotes = engine?.cinematicQuotes;
+  const defaultCinematicDuration = Object.keys(quotes ?? {})[0];
+  const reelKind = selectedMode ?? (defaultCinematicDuration ? "CINEMATIC" : "REEL_FACELESS");
+  const cinematic = reelKind === "CINEMATIC";
+  const effectiveDuration = cinematic && !quotes?.[durationKey] ? defaultCinematicDuration ?? "" : durationKey;
+  const approvedMaxCostUsd = cinematic ? quotes?.[effectiveDuration] : undefined;
+  const costLabel = approvedMaxCostUsd?.toLocaleString("it-IT", { style: "currency", currency: "USD" });
+
   async function createReel(dryRun = false) {
-    if (!sourceId) return;
+    if (!sourceId || (cinematic && !approvedMaxCostUsd)) return;
     setBusy(true); setError(null);
     try {
-      const preset = DURATION_PRESETS[durationKey];
+      const preset = DURATION_PRESETS[effectiveDuration];
       const duration = preset?.minSeconds && preset.maxSeconds ? { minSeconds: preset.minSeconds, maxSeconds: preset.maxSeconds } : undefined;
       const avatar = reelKind === "REEL_AVATAR";
-      const result = await api("/api/render/enqueue", { method: "POST", body: JSON.stringify({ profileId, sourceVariantId: sourceId, requestId: crypto.randomUUID(), dryRun: avatar ? true : dryRun, duration, ...(avatar ? { kind: "REEL_AVATAR" } : {}) }) });
+      const result = await api("/api/render/enqueue", { method: "POST", body: JSON.stringify({
+        profileId, sourceVariantId: sourceId, requestId: crypto.randomUUID(), dryRun: avatar ? true : dryRun, duration,
+        ...(avatar ? { kind: "REEL_AVATAR" } : {}), ...(cinematic ? { cinematic: true, approvedMaxCostUsd } : {}),
+      }) });
       if (!result.ok) {
         const code = String(result.body.error ?? "");
-        setError(code === "REEL_QUEUE_FULL" ? "Ci sono già 3 Reel in lavorazione per questa attività." : code === "REEL_SOURCE_NOT_ELIGIBLE" ? "Il contenuto scelto non ha un testo sufficiente per un Reel." : code === "REEL_ENGINE_NOT_CONFIGURED" ? "Il motore Reel non è ancora configurato." : code === "REEL_DRY_RUN_NOT_ALLOWED" ? "L'anteprima simulata dell'avatar è disponibile solo nell'ambiente di test." : code.startsWith("IDENTITY_") || code.startsWith("AVATAR_") ? errorMessage(code) : "Avvio del Reel non riuscito. Riprova.");
+        const detailed = /^(IDENTITY_|AVATAR_|REEL_CINEMATIC_|CAPABILITY_|AI_BUDGET_)/.test(code);
+        setError(code === "REEL_QUEUE_FULL" ? "Ci sono già 3 Reel in lavorazione per questa attività." : code === "REEL_SOURCE_NOT_ELIGIBLE" ? "Il contenuto scelto non ha un testo sufficiente per un Reel." : code === "REEL_ENGINE_NOT_CONFIGURED" ? "Il motore Reel non è ancora configurato." : code === "REEL_DRY_RUN_NOT_ALLOWED" ? "L'anteprima simulata dell'avatar è disponibile solo nell'ambiente di test." : detailed ? errorMessage(code) : "Avvio del Reel non riuscito. Riprova.");
       }
       await refresh();
     } catch {
@@ -137,7 +157,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       <div>
         <p className="eyebrow">Reel · video 9:16</p>
         <h2 id="reel-studio-title">Trasforma un contenuto in Reel</h2>
-        <p>Script, immagini, voce italiana, sottotitoli e montaggio nel cloud. Il Reel arriva in Revisioni: niente viene pubblicato senza la tua approvazione.</p>
+        <p>Crea un Reel con voce italiana generata dall’AI, sottotitoli e montaggio. Il video finito va in Revisioni.</p>
       </div>
     </header>
 
@@ -154,22 +174,23 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
         </select>
       </label>
       <label>Tipo
-        <select value={reelKind} onChange={(event) => setReelKind(event.target.value as "REEL_FACELESS" | "REEL_AVATAR")} disabled={!engine?.ready || busy}>
-          <option value="REEL_FACELESS">Senza volto (immagini e voce)</option>
+        <select value={reelKind} onChange={(event) => setSelectedMode(event.target.value as ReelMode)} disabled={!engine?.ready || busy}>
+          <option value="CINEMATIC" disabled={!defaultCinematicDuration}>Cinematografico · clip video{defaultCinematicDuration ? "" : " (da attivare)"}</option>
+          <option value="REEL_FACELESS">Fotografico · immagini e voce</option>
           <option value="REEL_AVATAR" disabled={!avatarReady || !engine?.dryRunAvailable}>Con il mio avatar · anteprima simulata{avatarReady ? "" : " (configura l'avatar)"}</option>
         </select>
       </label>
       <label>Durata
-        <select value={durationKey} onChange={(event) => setDurationKey(event.target.value)} disabled={!engine?.ready || busy}>
-          {Object.entries(DURATION_PRESETS).map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
+        <select value={effectiveDuration} onChange={(event) => setDurationKey(event.target.value)} disabled={!engine?.ready || busy || (cinematic && !defaultCinematicDuration)}>
+          {Object.entries(DURATION_PRESETS).filter(([key]) => !cinematic || quotes?.[key]).map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
         </select>
       </label>
-      <button className="primary-button" type="button" onClick={() => void createReel()} disabled={!engine?.ready || !sourceId || busy}>
-        {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} {reelKind === "REEL_AVATAR" ? "Crea anteprima avatar" : "Crea Reel"}
+      <button className="primary-button" type="button" onClick={() => void createReel()} disabled={!engine?.ready || !sourceId || busy || (cinematic && !approvedMaxCostUsd)}>
+        {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} {cinematic ? `Genera Reel · max ${costLabel ?? "—"}` : reelKind === "REEL_AVATAR" ? "Crea anteprima avatar" : "Crea Reel"}
       </button>
     </div>
     {engine?.dryRunAvailable && reelKind === "REEL_FACELESS" && <button className="secondary-button reel-dry-run" type="button" onClick={() => void createReel(true)} disabled={!sourceId || busy}>Prova a secco senza AI (solo ambiente di test, costo 0)</button>}
-    <p className="field-help">Costo misurato sul primo Reel reale: circa 0,50 $ con 6 scene (immagini, voce, script). Tetto massimo per Reel: 2 $, conteggiato nel budget AI dell'attività.</p>
+    {cinematic && <p className="field-help">Il tetto include riprese, voce e sceneggiatura nel budget AI dell'attività.</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
 
     <div className="reel-job-list">
@@ -177,7 +198,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       {!jobs.length && <p className="field-help">Nessun Reel ancora creato per questa attività.</p>}
       {jobs.map((job) => <article className={`reel-job reel-job-${job.state.toLowerCase()}`} key={job.id}>
         <header>
-          <strong>{job.kind === "REEL_AVATAR" ? (job.dry_run ? "Avatar · anteprima simulata · " : "Avatar · ") : ""}{job.dry_run && job.kind !== "REEL_AVATAR" && !(job.title ?? "").startsWith("Prova a secco") ? "Prova a secco · " : ""}{job.title || job.hook || "Reel"}</strong>
+          <strong>{job.kind === "REEL_AVATAR" ? (job.dry_run ? "Avatar · anteprima simulata · " : "Avatar · ") : job.cinematic ? "Cinematografico · " : ""}{job.dry_run && job.kind !== "REEL_AVATAR" && !(job.title ?? "").startsWith("Prova a secco") ? "Prova a secco · " : ""}{job.title || job.hook || "Reel"}</strong>
           <span className="reel-job-state">{STATE_LABEL[job.state]}</span>
         </header>
         {(job.state === "QUEUED" || job.state === "RUNNING") && <div className="reel-progress" role="progressbar" aria-valuemin={0} aria-valuemax={job.steps_total} aria-valuenow={job.steps_completed} aria-label="Avanzamento Reel">
@@ -187,7 +208,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
         {(job.state === "FAILED" || job.state === "BLOCKED") && <p className="manual-warning">{errorMessage(job.last_error_code)}</p>}
         {job.video_url && <ReelVideo className="reel-player" profileId={profileId} src={job.video_url} poster={job.cover_url} />}
         <footer>
-          <small>{new Date(job.created_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}{job.duration_seconds ? ` · ${job.duration_seconds.toFixed(1)} s` : ""} · costo {job.cost_usd.toFixed(2)} $</small>
+          <small>{new Date(job.created_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}{job.duration_seconds ? ` · ${job.duration_seconds.toFixed(1)} s` : ""} · {job.cinematic ? "costo stimato" : "costo"} {job.cost_usd.toFixed(2)} $</small>
           {job.state === "READY_FOR_REVIEW" && <NavLink className="secondary-button" to="/app/approvazioni">Rivedi e approva</NavLink>}
         </footer>
       </article>)}

@@ -46,8 +46,11 @@ async function effectiveFonts(brandFonts?: BrandFonts) {
   return fonts().then((fallback) => ({ ...fallback, family: "Inter", source: "controlled_fallback" as const }));
 }
 
-async function ready() {
-  rendererReady ??= workerAssets().then(({ resvgWasm }) => initWasm(resvgWasm));
+export function prepareDeterministicRenderer() {
+  rendererReady ??= workerAssets().then(({ resvgWasm }) => initWasm(resvgWasm)).catch((error: unknown) => {
+    rendererReady = null;
+    throw error;
+  });
   return rendererReady;
 }
 
@@ -83,7 +86,7 @@ export function photoLedBackdropSvg(layout: TypographyLayout, backgroundPngBase6
     <rect x="${layout.protectedMargins}" y="${Math.round(height*0.87)}" width="${Math.round(split-layout.protectedMargins*2.3)}" height="2" fill="#EDF1EF" opacity="0.27"/>`;
   }
   if (layout.placement === "BOTTOM_GRADIENT") {
-    const from = Math.round(height * 0.41);
+    const from = Math.round(height * (height / width > 1.65 ? 0.36 : 0.41));
     return `<defs><linearGradient id="pa-contrast" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#081621" stop-opacity="0"/>
       <stop offset="39%" stop-color="#081621" stop-opacity="0.45"/>
@@ -102,7 +105,7 @@ export function photoLedBackdropSvg(layout: TypographyLayout, backgroundPngBase6
 export async function composeDeterministicTypography(input: { backgroundPngBase64: string; width: number; height: number; brand: string; headline: string; subheadline?: string | null; logoDataUrl?: string | null; brandFonts?: BrandFonts; style?: TypographyStyle }) {
   const font = await effectiveFonts(input.brandFonts);
   const layout = createTypographyLayout({ canvas: { width: input.width, height: input.height }, fontRegular: font.regular, fontBold: font.bold, brand: input.brand, headline: input.headline, subheadline: input.subheadline, placement: input.style?.layout });
-  await ready();
+  await prepareDeterministicRenderer();
   const style: Required<TypographyStyle> = { panelColor: input.style?.panelColor || "#fffdf8", textColor: input.style?.textColor || "#172430", brandColor: input.style?.brandColor || "#0e5973", panelOpacity: input.style?.panelOpacity ?? 0.94, accentColor: input.style?.accentColor || input.style?.brandColor || "#D8B57C", canvasColor: input.style?.canvasColor || "#112839", layout: layout.placement };
   const accent = /^#[0-9a-fA-F]{6}$/.test(style.accentColor) ? style.accentColor : "#D8B57C";
   const imageAndBackdrop = photoLedBackdropSvg(layout, input.backgroundPngBase64, {canvasColor:style.canvasColor});
@@ -126,6 +129,6 @@ export async function preflightDeterministicTypography(input: { width: number; h
   const layout = createTypographyLayout({ canvas: { width: input.width, height: input.height }, fontRegular: font.regular, fontBold: font.bold, brand: input.brand, headline: input.headline, subheadline: input.subheadline, placement: input.style?.layout });
   // Fail before OpenAI image generation is billed if WASM/assets are missing.
   // Layout checking alone does not initialize the renderer.
-  await ready();
+  await prepareDeterministicRenderer();
   return { ...layout, font: { family: font.family, source: font.source } };
 }
