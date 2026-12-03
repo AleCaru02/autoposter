@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Clapperboard, LoaderCircle, RefreshCcw, TriangleAlert } from "lucide-react";
 import { NavLink } from "react-router-dom";
+import { uploadPresigned } from "@vercel/blob/client";
 import { authenticatedApiToken } from "../lib/auth-token";
 import { neonClient } from "../lib/neon-client";
 import { ReelVideo } from "../lib/private-media";
@@ -70,6 +71,10 @@ function errorMessage(code: string | null) {
   if (code === "OPENAI_TTS_CONNECT_FAILED") return "Non è stato possibile connettersi al servizio voce.";
   if (code === "OPENAI_TTS_TRANSPORT_UNCERTAIN") return "La connessione al servizio voce si è interrotta. Il passaggio è stato fermato per evitare un doppio addebito.";
   if (code === "REEL_STORAGE_UPLOAD_FAILED") return "Il salvataggio del materiale video è fallito. Il passaggio AI non viene ripetuto automaticamente.";
+  if (code === "REEL_STORAGE_NOT_CONFIGURED") return "L’archivio video dell’attività non è disponibile.";
+  if (code === "LOCAL_REEL_INVALID_MEDIA") return "Carica un MP4 verticale 1080 × 1920 con audio, di durata compresa tra 30 e 60 secondi.";
+  if (code === "LOCAL_REEL_INVALID_AUDIO") return "Il volume del Reel non rientra nei limiti del controllo audio.";
+  if (code === "LOCAL_REEL_UPLOAD_MISSING") return "Il video non è arrivato all’archivio. Riprova il caricamento.";
   if (code.startsWith("OPENAI_")) return "OpenAI non ha completato il passaggio.";
   if (code === "IDENTITY_CONSENT_REQUIRED" || code === "IDENTITY_CONSENT_REVOKED") return "Consenso all'uso di volto e voce assente o revocato: il Reel con avatar è stato fermato.";
   if (code === "AVATAR_TRAINING_VIDEO_MISSING") return "Carica e verifica il video di addestramento nella sezione Avatar.";
@@ -94,6 +99,9 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   const [avatarReady, setAvatarReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reelFile, setReelFile] = useState<File | null>(null);
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
+  const localUpload = useRef<{ profileId: string; sourceId: string; file: File; id: string; uploaded: boolean } | null>(null);
   const currentProfile = useRef(profileId);
   currentProfile.current = profileId;
 
@@ -162,6 +170,47 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     }
   }
 
+  async function addLocalReel() {
+    if (!sourceId || !reelFile) return;
+    if (!/\.mp4$/i.test(reelFile.name) || reelFile.size < 1 || reelFile.size > 100_000_000) {
+      setError("Scegli un file MP4 fino a 100 MB.");
+      return;
+    }
+    let upload = localUpload.current;
+    if (!upload || upload.profileId !== profileId || upload.sourceId !== sourceId || upload.file !== reelFile) {
+      upload = { profileId, sourceId, file: reelFile, id: crypto.randomUUID(), uploaded: false };
+      localUpload.current = upload;
+    }
+    setBusy(true);
+    setError(null);
+    setLocalNotice(null);
+    const payload = JSON.stringify({ profileId, sourceVariantId: sourceId, importId: upload.id });
+    try {
+      if (!upload.uploaded) {
+        const token = await authenticatedApiToken();
+        await uploadPresigned(`reels/${profileId}/local/${sourceId}/${upload.id}/video.mp4`, reelFile, {
+          access: "public", contentType: "video/mp4", multipart: reelFile.size > 50_000_000,
+          handleUploadUrl: "/api/render/local-import/upload", clientPayload: payload,
+          headers: { authorization: `Bearer ${token}` },
+        });
+        upload.uploaded = true;
+      }
+      const completed = await api("/api/render/local-import/complete", { method: "POST", body: payload });
+      if (!completed.ok) {
+        const code = String(completed.body.error ?? "");
+        if (code === "LOCAL_REEL_UPLOAD_MISSING" || code === "LOCAL_REEL_INVALID_MEDIA" ||
+            code === "LOCAL_REEL_INVALID_AUDIO" || code === "REEL_VOICE_PAUSE_TOO_LONG") localUpload.current = null;
+        throw new Error(errorMessage(code));
+      }
+      if (currentProfile.current === profileId) {
+        setLocalNotice("Reel importato e pronto in Revisione.");
+        setReelFile(null);
+      }
+    } catch (reason) {
+      if (currentProfile.current === profileId) setError(upload.uploaded && reason instanceof Error ? reason.message : "Caricamento non riuscito. Riprova.");
+    } finally { setBusy(false); }
+  }
+
   async function createReel(dryRun = false) {
     if (!sourceId || (cinematic && !approvedMaxCostUsd)) return;
     setBusy(true); setError(null);
@@ -227,7 +276,17 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
         {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} {cinematic ? `Genera Reel · max ${costLabel ?? "—"}` : reelKind === "REEL_AVATAR" ? "Crea anteprima avatar" : "Avvia prova a secco"}
       </button>}
     </div>
-    {local && <p className="field-help">Il brief include copione sorgente, piano editoriale e brand. Il programma locale genera e salva il video sul PC.</p>}
+    {local && <div className="reel-job-list">
+      <p className="field-help">Il brief include il contenuto sorgente, il piano editoriale e il brand. Carica il video generato sul PC per lo stesso contenuto.</p>
+      <label>Reel generato in locale
+        <input aria-label="File MP4 del Reel" type="file" accept=".mp4,video/mp4" disabled={busy || !sourceId}
+          onChange={event => { setReelFile(event.target.files?.[0] ?? null); setLocalNotice(null); }} />
+      </label>
+      <button className="secondary-button" type="button" onClick={() => void addLocalReel()} disabled={busy || !sourceId || !reelFile}>
+        {busy ? "Elaborazione…" : "Carica MP4 in Revisione"}
+      </button>
+      {localNotice && <p role="status">{localNotice} <NavLink to="/app/approvazioni">Apri Revisioni</NavLink></p>}
+    </div>}
     {cinematic && <p className="field-help">Il tetto include riprese, voce e sceneggiatura nel budget AI dell'attività.</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
 

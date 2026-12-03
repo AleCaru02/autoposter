@@ -2,10 +2,12 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { timingSafeEqual } from "node:crypto";
 import { neon } from "@neondatabase/serverless";
 import { waitUntil } from "@vercel/functions";
+import { handleUploadPresigned, type HandleUploadPresignedBody } from "@vercel/blob/client";
 import { advanceRenderJob, ReelPipelineError } from "./_lib/reel/reel-pipeline.js";
 import { claimDueRenderJobs, claimRenderJob, classifyRenderError, enqueueReelJob, failRenderJob, listRenderJobs, yieldRenderJob } from "./_lib/reel/render-jobs.js";
 import { createReelRuntime, loadReelContext } from "./_lib/reel/reel-runtime.js";
 import { reelStorageConfigured } from "./_lib/reel/reel-storage.js";
+import { importLocalReel, signLocalReelUpload } from "./_lib/reel/local-reel-import.js";
 import { renderSelfTest } from "./_lib/reel/reel-selftest.js";
 import { createDryRunReelRuntime, dryRunAllowed } from "./_lib/reel/reel-dry-run.js";
 import { checkOpenAiModelAccess } from "./_lib/reel/openai-access.js";
@@ -226,12 +228,44 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const token = bearer(req);
   if (!token) return res.status(401).json({ error: "AUTH_REQUIRED" });
-  const profileId = String((req.method === "GET" ? req.query.profileId : req.body?.profileId) ?? "");
+  const upload = path === "local-import/upload" ? req.body as HandleUploadPresignedBody | undefined : undefined;
+  let localImport: { profileId?: string; sourceVariantId?: string; importId?: string } | undefined;
+  if (path === "local-import/upload") {
+    if (req.method !== "POST") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
+    if (!upload || upload.type !== "blob.generate-presigned-url") return res.status(400).json({ error: "LOCAL_REEL_INPUT_INVALID" });
+    try { localImport = JSON.parse(String(upload.payload.clientPayload ?? "{}")) ?? undefined; }
+    catch { return res.status(400).json({ error: "LOCAL_REEL_INPUT_INVALID" }); }
+  }
+  const profileId = String((req.method === "GET" ? req.query.profileId : localImport?.profileId ?? req.body?.profileId) ?? "");
   if (!UUID.test(profileId)) return res.status(400).json({ error: "PROFILE_ID_REQUIRED" });
 
   try {
     const access = await authorizedUser(token, profileId);
     if (!access) return res.status(404).json({ error: "PROFILE_NOT_FOUND" });
+
+    if (path === "local-import/upload" || path === "local-import/complete") {
+      if (req.method !== "POST") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
+      if (!process.env.DATABASE_URL || !process.env.BLOB_READ_WRITE_TOKEN?.trim()) {
+        return res.status(503).json({ error: "REEL_STORAGE_NOT_CONFIGURED" });
+      }
+      const sql = neon(process.env.DATABASE_URL);
+      const storageToken = process.env.BLOB_READ_WRITE_TOKEN.trim();
+      const sourceId = String((localImport ?? req.body)?.sourceVariantId ?? "");
+      const importId = String((localImport ?? req.body)?.importId ?? "");
+      if (!UUID.test(sourceId) || !UUID.test(importId)) return res.status(400).json({ error: "LOCAL_REEL_INPUT_INVALID" });
+      if (upload) {
+        const request = new Request(`https://${req.headers.host ?? "localhost"}${req.url ?? "/api/render/local-import/upload"}`, {
+          method: "POST",
+          headers: new Headers(Object.entries(req.headers).flatMap(([key, value]) => typeof value === "string" ? [[key, value]] : [])),
+        });
+        const result = await handleUploadPresigned({
+          body: upload, request, webhookPublicKey: process.env.BLOB_WEBHOOK_PUBLIC_KEY || "callbacks-disabled",
+          getSignedToken: pathname => signLocalReelUpload(sql, profileId, sourceId, importId, pathname, storageToken),
+        });
+        return res.status(200).json(result);
+      }
+      return res.status(200).json(await importLocalReel(sql, profileId, sourceId, importId, storageToken));
+    }
 
     if (path === "local-brief") {
       if (req.method !== "GET") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
@@ -315,6 +349,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const code = reason instanceof Error ? reason.message.split(":")[0] : "UNKNOWN";
     if (code === "SESSION_INVALID") return res.status(401).json({ error: code });
     if (code === "REEL_DURATION_INVALID") return res.status(400).json({ error: code });
+    if (code === "LOCAL_REEL_INPUT_INVALID") return res.status(400).json({ error: code });
+    if (/^LOCAL_REEL_(INVALID_MEDIA|INVALID_AUDIO|UPLOAD_MISSING|IMPORT_CONFLICT)$/.test(code) || code === "REEL_VOICE_PAUSE_TOO_LONG") {
+      return res.status(409).json({ error: code });
+    }
     if (/^REEL_CINEMATIC_/.test(code)) return res.status(409).json({ error: code });
     if (/^REEL_(SOURCE_NOT_ELIGIBLE|QUEUE_FULL|ENQUEUE_INPUT_INVALID)$/.test(code)) return res.status(409).json({ error: code });
     console.error("reel-render-route-failed", { path, code });
