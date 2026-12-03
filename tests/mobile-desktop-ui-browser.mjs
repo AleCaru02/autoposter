@@ -617,31 +617,54 @@ async function verifyCommercialPreview(browser) {
       await weekPost.getByText("Contatta Studio Marea per fissare un primo incontro.", { exact: false }).waitFor();
       await wednesdayPost.press("Enter");
       assert.equal(await wednesdayPost.getAttribute("aria-pressed"), "true");
-      await weekPost.getByRole("heading", { name: "Prima della pianta guardiamo come entra la luce." }).waitFor();
-      await weekPost.getByText("chiediamo a chi userà lo spazio di farcelo vedere", { exact: false }).waitFor();
+      await weekPost.getByRole("heading", { name: "Alle 16:00 abbiamo cambiato la pianta." }).waitFor();
+      await weekPost.getByText("Una decisione sull’arredo si verifica dalla sedia.", { exact: false }).waitFor();
       await weekPost.getByText("Mercoledì, 09:00", { exact: true }).waitFor();
       await assertNoDocumentOverflow(page, "anteprima della settimana " + viewport.width);
       await page.getByRole("link", { name: "Prova la demo", exact: true }).click();
       const story = page.locator("#prova");
       const carousel = story.locator("#commercial-story-carousel");
-      const detailSlide = story.getByRole("button", { name: "Legno, pietra e ombra" });
-      await detailSlide.press("Enter");
-      assert.equal(await detailSlide.getAttribute("aria-pressed"), "true");
-      await carousel.getByText("Legno, pietra e ombra", { exact: true }).waitFor();
+      const comparisonSlide = story.getByRole("button", { name: "Una scrivania, due orientamenti" });
+      await comparisonSlide.press("Enter");
+      assert.equal(await comparisonSlide.getAttribute("aria-pressed"), "true");
+      await carousel.getByRole("heading", { name: "Una scrivania, due orientamenti" }).waitFor();
       await carousel.scrollIntoViewIfNeeded();
       await page.waitForFunction(() => {
-        const element = document.querySelector("#commercial-story-carousel img");
-        return element?.complete && element.naturalWidth > 0 && element.currentSrc.endsWith("/studio-marea-dettaglio.webp");
+        const photos = Array.from(document.querySelectorAll("#commercial-story-carousel img"));
+        return photos.length === 2 && photos.every((photo) => photo.complete && photo.naturalWidth > 0);
       }, null, { timeout: 8000 });
-      await story.getByRole("button", { name: "Prima di spostare i mobili" }).click();
-      await carousel.getByText("due foto sono il tuo punto di partenza", { exact: false }).waitFor();
-      await story.getByRole("button", { name: "Progettare con la luce" }).click();
-      await carousel.getByText("Progettare con la luce", { exact: true }).waitFor();
+      await story.getByRole("button", { name: "La prova delle tre foto" }).click();
+      await carousel.getByText("Si riflette la finestra sullo schermo?", { exact: true }).waitFor();
+      await story.getByRole("button", { name: "Storie", exact: true }).click();
+      const pollAnswer = carousel.getByRole("button", { name: "Sì, mi capita" });
+      await pollAnswer.click();
+      assert.equal(await pollAnswer.getAttribute("aria-pressed"), "true");
+      await story.getByRole("button", { name: "La prova da fare oggi" }).click();
+      await carousel.getByRole("heading", { name: "Fai la prova oggi" }).waitFor();
+      await assertNoDocumentOverflow(page, "storie della campagna " + viewport.width);
+      await story.getByRole("button", { name: "Carosello", exact: true }).click();
+      await carousel.getByRole("heading", { name: "La stanza delle 16:00" }).waitFor();
+      for (const [format, frames] of [
+        ["Carosello", ["La stanza delle 16:00", "Il riflesso fuori pianta", "Una scrivania, due orientamenti", "La prova delle tre foto", "Prima di fissare la pianta"]],
+        ["Storie", ["Il sondaggio sul riflesso", "Il cambio di orientamento", "La prova da fare oggi"]],
+      ]) {
+        await story.getByRole("button", { name: format, exact: true }).click();
+        for (const frame of frames) {
+          await story.getByRole("button", { name: frame, exact: true }).click();
+          const fits = await carousel.evaluate((node) => {
+            const content = node.querySelector(".campaign-art-content");
+            return content && Math.abs(content.clientWidth - node.clientWidth) <= 1
+              && node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1;
+          });
+          assert.ok(fits, format + " / " + frame + " entra nella schermata a " + viewport.width);
+        }
+      }
+      await story.getByRole("button", { name: "Carosello", exact: true }).click();
       const channels = story.getByRole("group", { name: "Canale del contenuto dimostrativo" });
-      await story.getByRole("heading", { name: "La luce ridisegna la stanza." }).waitFor();
-      await story.getByText("Salva il carosello per quando riorganizzi il tuo spazio.", { exact: false }).waitFor();
+      await story.getByRole("heading", { name: "Alle quattro, lo schermo diventa uno specchio.", exact: true }).waitFor();
+      await story.getByText("tienilo accanto alla pianta quando scegli dove mettere la scrivania", { exact: false }).waitFor();
       await channels.getByRole("button", { name: "LinkedIn" }).press("Enter");
-      await story.getByRole("heading", { name: "Prima della pianta guardiamo come entra la luce." }).waitFor();
+      await story.getByRole("heading", { name: "Alle 16:00 abbiamo cambiato la pianta." }).waitFor();
       await story.getByText("Nome del cliente, indirizzo dell’immobile e budget del progetto.", { exact: true }).waitFor();
       await story.getByRole("button", { name: "Modifica il post" }).click();
       const draftText = "Test di una bozza per Studio Marea.";
@@ -652,7 +675,7 @@ async function verifyCommercialPreview(browser) {
       await story.getByRole("button", { name: "Aggiungi al calendario di prova" }).click();
       await story.getByRole("status").filter({ hasText: "Mercoledì, 09:00 · LinkedIn" }).waitFor();
       await channels.getByRole("button", { name: "Facebook" }).click();
-      await story.getByRole("heading", { name: "Come useresti questo angolo?" }).waitFor();
+      await story.getByRole("heading", { name: "A casa tua, a che ora sposti la sedia?" }).waitFor();
       await channels.getByRole("button", { name: "LinkedIn" }).click();
       await story.getByText(draftText, { exact: true }).waitFor();
       await story.getByRole("button", { name: "In calendario nella demo" }).waitFor();

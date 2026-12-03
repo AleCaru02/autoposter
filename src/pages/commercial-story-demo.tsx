@@ -1,25 +1,20 @@
 import { useState } from "react";
 import { CalendarDays, Check, ChevronRight, Facebook, Instagram, Linkedin, MapPin, Pencil, RotateCcw } from "lucide-react";
+import { CommercialCampaignMedia } from "./commercial-campaign-media";
 
 const demoStoryImage = "/piano-social/studio-marea.webp";
 const demoStoryAlt = "Stanza color avorio con arco, scrivania in legno e luce che attraversa il pavimento";
-
-const demoSlides = [
-  { image: demoStoryImage, alt: demoStoryAlt, title: "Progettare con la luce", detail: "Osserva la stanza nelle ore in cui la vivi." },
-  { image: "/piano-social/studio-marea-dettaglio.webp", alt: "Luce radente su una scrivania in legno e un pavimento in pietra", title: "Legno, pietra e ombra", detail: "Metti la scrivania di lato alla finestra per ridurre i riflessi sullo schermo." },
-  { image: null, alt: "", title: "Prima di spostare i mobili", detail: "Fotografa la stanza al mattino e al pomeriggio. Segna dove cade la luce: quelle due foto sono il tuo punto di partenza." },
-] as const;
 
 const demoChannels = [
   {
     name: "Instagram",
     day: "Lun",
     slot: "Lunedì, 12:30",
-    topic: "La luce nello spazio",
+    topic: "La stanza delle 16:00",
     format: "Carosello",
-    intent: "Mostrare",
-    title: "La luce ridisegna la stanza.",
-    draft: "Alle quattro il sole disegna una diagonale sul pavimento. Abbiamo lasciato libero il passaggio e messo la scrivania di lato, così chi lavora ha luce naturale senza riflessi diretti sullo schermo.\n\nPrima di spostare i mobili, fotografa la stanza al mattino e ripeti la foto al pomeriggio. Confronta dove cade la luce nelle ore in cui la usi davvero.\n\nSalva il carosello per quando riorganizzi il tuo spazio.",
+    intent: "Didascalia del post",
+    title: "Alle quattro, lo schermo diventa uno specchio.",
+    draft: "La scrivania stava bene esattamente lì. Poi ci siamo seduti alle 16:00. Nello schermo si vedeva tutto l’arco, compreso il cortile, e per leggere una mail serviva chiudere le tende.\n\nAbbiamo ruotato il piano e lasciato libero il passaggio. Dalla sedia la finestra è rimasta di lato e la luce ha continuato a entrare.\n\nSe stai progettando il tuo angolo di lavoro, prova tre foto dalla stessa sedia alle 9, alle 13 e alle 16. Salva il carosello e tienilo accanto alla pianta quando scegli dove mettere la scrivania.",
     icon: Instagram,
   },
   {
@@ -29,8 +24,8 @@ const demoChannels = [
     topic: "Una scelta di progetto",
     format: "Racconto professionale",
     intent: "Spiegare una scelta",
-    title: "Prima della pianta guardiamo come entra la luce.",
-    draft: "In questo progetto avevamo disegnato la scrivania di fronte all’arco. Al sopralluogo delle quattro abbiamo visto dove sarebbe finita la luce ogni pomeriggio: dritta sullo schermo.\n\nL’abbiamo ruotata e lasciato libero il percorso verso il cortile. La stanza conserva la luce e chi lavora può usare lo schermo senza chiudere le tende.\n\nDa allora, prima di bloccare una pianta, chiediamo a chi userà lo spazio di farcelo vedere nell’ora in cui ci passa più tempo.",
+    title: "Alle 16:00 abbiamo cambiato la pianta.",
+    draft: "La prima disposizione sembrava ovvia. Scrivania sull’asse dell’arco, vista sul cortile appena entravi. Poi, alle quattro, ci siamo seduti al posto di chi avrebbe lavorato lì. Nello schermo si rifletteva tutta la finestra.\n\nDue cose dovevano rimanere vere dopo la modifica. Poter leggere al computer senza tenere chiuse le tende e poter raggiungere il cortile senza passare dietro la sedia. Ruotando il piano abbiamo salvato entrambe.\n\nAdesso, prima di chiudere una pianta, ripetiamo la prova all’ora in cui chi userà la stanza ci passa più tempo. Una decisione sull’arredo si verifica dalla sedia.",
     icon: Linkedin,
   },
   {
@@ -40,8 +35,8 @@ const demoChannels = [
     topic: "Una domanda alla community",
     format: "Post per la community",
     intent: "Aprire un dialogo",
-    title: "Come useresti questo angolo?",
-    draft: "Al mattino è la scrivania di casa. Dopo il lavoro basta spostare la sedia verso l’arco e diventa un posto dove leggere prima di cena. Il piano libero accanto alla finestra serve proprio a questo: cambiare attività senza dover cambiare stanza.\n\nRaccontaci come usi il tuo angolo di casa.",
+    title: "A casa tua, a che ora sposti la sedia?",
+    draft: "C’è chi la sposta per leggere vicino alla finestra e chi lo fa per sfuggire al riflesso sul computer. A Studio Marea ci è successo alle quattro. Abbiamo girato la scrivania di lato e recuperato il passaggio verso il cortile.\n\nProva a sederti nel tuo angolo di lavoro alla solita ora. Hai la finestra di fronte, alle spalle o di lato? Dicci quale delle tre e cosa succede allo schermo.",
     icon: Facebook,
   },
   {
@@ -51,8 +46,8 @@ const demoChannels = [
     topic: "Consulenza per interni",
     format: "Aggiornamento attività",
     intent: "Presentare un servizio",
-    title: "Ripensare una stanza prima di iniziare i lavori",
-    draft: "Se la tua stanza è luminosa ma poco comoda da usare, partiamo da una consulenza. Guardiamo come entra la luce, dove serve spazio per muoversi e quali arredi vale la pena tenere. Ti proponiamo una disposizione da valutare prima di acquistare mobili o iniziare i lavori.\n\nContatta Studio Marea per fissare un primo incontro.",
+    title: "Una consulenza prima di comprare la scrivania",
+    draft: "Porta due foto della stanza, una al mattino e una nel pomeriggio, e le misure approssimative della parete. Durante la consulenza valutiamo orientamento della scrivania, riflessi sullo schermo e ingombro della sedia. Ti porti via una proposta di disposizione da provare con i mobili che hai già.\n\nContatta Studio Marea per fissare un primo incontro.",
     icon: MapPin,
   },
 ] as const;
@@ -90,13 +85,11 @@ export function CommercialWeekPreview() {
 }
 
 export function CommercialStoryDemo() {
-  const [slideIndex, setSlideIndex] = useState(0);
   const [channelIndex, setChannelIndex] = useState(0);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [stages, setStages] = useState<Partial<Record<number, "approved" | "scheduled">>>({});
   const [editing, setEditing] = useState(false);
   const channel = demoChannels[channelIndex];
-  const slide = demoSlides[slideIndex];
   const draft = drafts[channelIndex] ?? channel.draft;
   const stage = stages[channelIndex];
   const status = stage === "scheduled" ? "In calendario" : stage === "approved" ? "Approvato" : Object.hasOwn(drafts, channelIndex) ? "Testo modificato" : "Testo completo";
@@ -104,29 +97,15 @@ export function CommercialStoryDemo() {
   return <section className="commercial-story commercial-frame" id="prova" aria-labelledby="commercial-story-heading">
     <header className="commercial-story-heading">
       <h2 id="commercial-story-heading">I contenuti che ricevi.</h2>
-      <p>Sfoglia il carosello di Studio Marea e leggi i post completi per ogni canale. Poi modifica un testo, approvalo e aggiungilo al calendario di prova.</p>
+      <p>Un sopralluogo alle 16:00 diventa un carosello prima e dopo, tre storie con sondaggio e un racconto su LinkedIn. Esplora la campagna e prova a rivedere e programmare un post.</p>
     </header>
     <div className="commercial-story-workspace">
-      {channel.name === "Instagram" ? <div className="commercial-story-source">
-        <figure id="commercial-story-carousel" className={slide.image ? undefined : "commercial-story-text-slide"} aria-label="Anteprima del carosello Studio Marea">
-          {slide.image && <img src={slide.image} alt={slide.alt} width={1200} height={900} loading="lazy" decoding="async" />}
-          <figcaption aria-live="polite" aria-atomic="true"><strong>{slide.title}</strong><span>{slide.detail}</span></figcaption>
-        </figure>
-        <div className="commercial-story-caption">
-          <div><strong>Studio Marea</strong><span>Carosello di esempio</span></div>
-          <div className="commercial-story-slides" role="group" aria-label="Sfoglia il carosello">
-            {demoSlides.map(({ title }, index) => <button
-              type="button" key={title} aria-label={title} aria-controls="commercial-story-carousel"
-              aria-pressed={slideIndex === index} onClick={() => setSlideIndex(index)}
-            >{index + 1}</button>)}
-          </div>
-        </div>
-      </div> : channel.name === "LinkedIn" ? <aside className="commercial-story-source commercial-story-brief" aria-labelledby="commercial-story-brief-heading">
+      {channel.name === "Instagram" ? <CommercialCampaignMedia /> : channel.name === "LinkedIn" ? <aside className="commercial-story-source commercial-story-brief" aria-labelledby="commercial-story-brief-heading">
         <p>Studio Marea · Impostazioni editoriali</p>
         <h3 id="commercial-story-brief-heading">Come scrive lo studio</h3>
         <dl>
           <div><dt>Voce</dt><dd>Prima persona plurale, tono concreto e professionale.</dd></div>
-          <div><dt>Da raccontare</dt><dd>Una scelta di progetto, il motivo e cosa cambia per chi usa lo spazio.</dd></div>
+          <div><dt>Da raccontare</dt><dd>Il dettaglio emerso al sopralluogo, la scelta che abbiamo cambiato e le due esigenze da preservare.</dd></div>
           <div><dt>Da tenere privato</dt><dd>Nome del cliente, indirizzo dell’immobile e budget del progetto.</dd></div>
         </dl>
       </aside> : <div className="commercial-story-source">

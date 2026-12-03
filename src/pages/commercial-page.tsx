@@ -15,7 +15,7 @@ const productSteps = [
   {
     label: "Piano editoriale",
     title: "Un brief diventa un piano.",
-    description: "Indichi chi sei, chi vuoi raggiungere e i temi da trattare. Per Studio Marea, «come entra la luce» diventa un carosello pratico, il racconto di una scelta su LinkedIn e un invito alla consulenza su Google.",
+    description: "Indichi chi sei, chi vuoi raggiungere e i temi da trattare. Per Studio Marea, un sopralluogo alle 16:00 diventa un carosello prima e dopo, una storia con sondaggio e un racconto sul metodo di lavoro.",
     outcome: "Per ogni uscita trovi argomento, canale, formato e obiettivo.",
     image: "/piano-social/piano.webp",
     height: 818,
@@ -29,7 +29,7 @@ const productSteps = [
     outcome: "Approvi la versione che hai controllato.",
     image: "/piano-social/revisione.webp",
     height: 628,
-    alt: "Post Facebook «Come useresti questo angolo?» in Revisione con apertura, testo e invito all’azione",
+    alt: "Post Facebook «A casa tua, a che ora sposti la sedia?» in Revisione con apertura, testo e invito all’azione",
     icon: CheckCircle2,
   },
   {
@@ -39,7 +39,7 @@ const productSteps = [
     outcome: "Sai che cosa deve uscire e quali contenuti richiedono attenzione.",
     image: "/piano-social/calendario.webp",
     height: 594,
-    alt: "Il post Facebook «Come useresti questo angolo?» nel calendario di Autoposter, programmato in simulazione",
+    alt: "Il post Facebook «A casa tua, a che ora sposti la sedia?» nel calendario di Autoposter, programmato in simulazione",
     icon: CalendarDays,
   },
 ] as const;
