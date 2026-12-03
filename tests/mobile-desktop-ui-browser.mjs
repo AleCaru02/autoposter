@@ -611,7 +611,40 @@ async function verifyCommercialPreview(browser) {
       await assertNoDocumentOverflow(page, "landing " + viewport.width);
       const heroImage = page.locator(".commercial-hero-product img");
       await heroImage.evaluate((node) => node.decode());
-      await page.getByRole("link", { name: "Guarda come funziona" }).click();
+      await page.locator(".commercial-hero-photo").evaluate((node) => node.decode());
+      await page.getByRole("link", { name: "Prova la demo", exact: true }).click();
+      const story = page.locator("#prova");
+      const carousel = story.locator("#commercial-story-carousel");
+      const detailSlide = story.getByRole("button", { name: "Legno, pietra e ombra" });
+      await detailSlide.press("Enter");
+      assert.equal(await detailSlide.getAttribute("aria-pressed"), "true");
+      await carousel.getByText("Legno, pietra e ombra", { exact: true }).waitFor();
+      await carousel.scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => {
+        const element = document.querySelector("#commercial-story-carousel img");
+        return element?.complete && element.naturalWidth > 0 && element.currentSrc.endsWith("/studio-marea-dettaglio.webp");
+      }, null, { timeout: 8000 });
+      await story.getByRole("button", { name: "Progettare con la luce" }).click();
+      await carousel.getByText("Progettare con la luce", { exact: true }).waitFor();
+      const channels = story.getByRole("group", { name: "Canale della bozza dimostrativa" });
+      await story.getByRole("heading", { name: "La luce ridisegna la stanza." }).waitFor();
+      await channels.getByRole("button", { name: "LinkedIn" }).press("Enter");
+      await story.getByRole("heading", { name: "Prima della pianta guardiamo come entra la luce." }).waitFor();
+      await story.getByRole("button", { name: "Modifica la bozza" }).click();
+      const draftText = "Test di una bozza per Studio Marea.";
+      await story.getByRole("textbox", { name: "Testo della bozza" }).fill(draftText);
+      await assertNoDocumentOverflow(page, "editor della demo " + viewport.width);
+      await story.getByRole("button", { name: "Approva in demo" }).click();
+      await story.getByRole("status").filter({ hasText: "Bozza approvata." }).waitFor();
+      await channels.getByRole("button", { name: "Facebook" }).click();
+      await story.getByRole("heading", { name: "Come useresti questo angolo?" }).waitFor();
+      await channels.getByRole("button", { name: "LinkedIn" }).click();
+      await story.getByText(draftText, { exact: true }).waitFor();
+      await story.getByRole("button", { name: "Approvata in demo" }).waitFor();
+      await story.getByRole("button", { name: "Ripristina" }).click();
+      await story.getByText(draftText, { exact: true }).waitFor({ state: "detached" });
+      await story.getByRole("button", { name: "Approva in demo" }).waitFor();
+      await page.getByRole("link", { name: "Il prodotto", exact: true }).click();
       const preview = page.locator("#commercial-product-preview");
       for (const [label, title, asset] of [
         ["Revisione", "Dai alle bozze la tua voce.", "revisione"],

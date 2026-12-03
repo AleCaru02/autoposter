@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { authenticatedApiToken } from "../lib/auth-token";
 import { isPlanKey, monthlyPrice, plans, type MonthlyPrices } from "../features/billing/plans";
 import { clearPurchase, selectPurchase } from "../features/billing/purchase-intent";
+import { CommercialStoryDemo, demoStoryAlt, demoStoryImage } from "./commercial-story-demo";
 import "./commercial-page.css";
 
 type Catalog = { mode: "test" | "live" | null; prices: MonthlyPrices };
@@ -72,18 +73,25 @@ export function CommercialPage() {
   return <main className="commercial-page">
     <header className="commercial-header commercial-frame">
       <a className="commercial-logo" href="#inizio"><span><Send size={20} aria-hidden="true" /></span>Piano Social</a>
-      <nav aria-label="Navigazione del servizio"><a href="#come-funziona">Il prodotto</a><a href="#piani">Piani</a><Link className="commercial-login" to="/login" onClick={clearPurchase}>Accedi <ArrowRight size={14} aria-hidden="true" /></Link></nav>
+      <nav aria-label="Navigazione del servizio"><a href="#prova">Demo</a><a href="#come-funziona">Il prodotto</a><a href="#piani">Piani</a><Link className="commercial-login" to="/login" onClick={clearPurchase}>Accedi <ArrowRight size={14} aria-hidden="true" /></Link></nav>
     </header>
     <section className="commercial-hero commercial-frame" id="inizio">
       <div className="commercial-hero-copy">
-        <h1>Dal tuo sito a un <em>piano social.</em></h1>
-        <p>Per professionisti e team che gestiscono uno o più brand. Prepara contenuti con l’AI, correggi le bozze e programma le uscite da un solo posto.</p>
-        <a className="commercial-button" href="#come-funziona">Guarda come funziona <ArrowDown size={17} aria-hidden="true" /></a>
+        <p className="commercial-hero-category">Pianificazione e contenuti social</p>
+        <h1>Pubblica con <em>la voce del tuo brand.</em></h1>
+        <p>Parti dal sito o dal tuo brief. Prepara idee e bozze con l’AI, adatta il messaggio a ogni canale e programma le uscite dopo averle approvate.</p>
+        <div className="commercial-hero-actions">
+          <a className="commercial-button" href="#prova">Prova la demo <ArrowDown size={17} aria-hidden="true" /></a>
+          <a href="#piani">Vedi i piani <ArrowRight size={16} aria-hidden="true" /></a>
+        </div>
       </div>
-      <figure className="commercial-hero-product">
-        <figcaption><FileText size={15} aria-hidden="true" /> Piano editoriale <span>Schermata demo</span></figcaption>
-        <img src={productSteps[0].image} alt={productSteps[0].alt} width={1147} height={productSteps[0].height} fetchPriority="high" />
-      </figure>
+      <div className="commercial-hero-visual">
+        <img className="commercial-hero-photo" src={demoStoryImage} alt={demoStoryAlt} width={1200} height={900} fetchPriority="high" />
+        <figure className="commercial-hero-product">
+          <figcaption><FileText size={15} aria-hidden="true" /> Piano editoriale <span>Schermata demo</span></figcaption>
+          <img src={productSteps[0].image} alt={productSteps[0].alt} width={1147} height={productSteps[0].height} />
+        </figure>
+      </div>
     </section>
     <div className="commercial-channels commercial-frame" aria-label="Canali supportati">
       <span>Canali supportati</span>
@@ -94,10 +102,11 @@ export function CommercialPage() {
         <li><MapPin size={19} aria-hidden="true" /> Google Business Profile</li>
       </ul>
     </div>
+    <CommercialStoryDemo />
     <section className="commercial-process commercial-frame" id="come-funziona" aria-labelledby="product-heading">
       <header className="commercial-section-head">
-        <h2 id="product-heading">Segui un contenuto, dall’idea all’uscita.</h2>
-        <p>Guarda come lavorerebbe Studio Marea, un’attività dimostrativa, nelle schermate di Autoposter.</p>
+        <h2 id="product-heading">Dal brief al calendario.</h2>
+        <p>Esplora le schermate di Autoposter con l’esempio di Studio Marea.</p>
       </header>
       <div className="commercial-walkthrough">
         <div className="commercial-walkthrough-controls" role="group" aria-label="Scegli la schermata del prodotto">
