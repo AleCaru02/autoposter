@@ -121,6 +121,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
 
   useEffect(() => {
     setJobs([]); setEngine(null); setSourceId(""); setError(null); setSelectedMode(null); setDurationKey("");
+    setReelFile(null); setLocalNotice(null); localUpload.current = null;
     void refresh().catch(() => setEngine({ ready: false, missing: [] }));
     void neonClient.from("content_variants").select("id,provider,format,hook,created_at").eq("profile_id", profileId).in("format", ["POST", "STORY", "CAROUSEL"]).order("created_at", { ascending: false }).limit(20)
       .then((result) => { if (currentProfile.current === profileId && !result.error) setSources((result.data ?? []) as SourceVariant[]); });
@@ -252,7 +253,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
 
     <div className="reel-create-row">
       <label>Contenuto di partenza
-        <select value={sourceId} onChange={(event) => setSourceId(event.target.value)} disabled={busy || (!local && !engine?.ready)}>
+        <select value={sourceId} onChange={(event) => { setSourceId(event.target.value); setReelFile(null); setLocalNotice(null); }} disabled={busy || (!local && !engine?.ready)}>
           <option value="">Scegli un contenuto…</option>
           {sources.map((source) => <option key={source.id} value={source.id}>{source.provider} · {source.format} · {(source.hook ?? "Senza hook").slice(0, 70)}</option>)}
         </select>
@@ -276,10 +277,10 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
         {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} {cinematic ? `Genera Reel · max ${costLabel ?? "—"}` : reelKind === "REEL_AVATAR" ? "Crea anteprima avatar" : "Avvia prova a secco"}
       </button>}
     </div>
-    {local && <div className="reel-job-list">
+    {local && <div className="reel-local-import">
       <p className="field-help">Il brief include il contenuto sorgente, il piano editoriale e il brand. Carica il video generato sul PC per lo stesso contenuto.</p>
       <label>Reel generato in locale
-        <input aria-label="File MP4 del Reel" type="file" accept=".mp4,video/mp4" disabled={busy || !sourceId}
+        <input key={`${profileId}:${sourceId}`} aria-label="File MP4 del Reel" type="file" accept=".mp4,video/mp4" disabled={busy || !sourceId}
           onChange={event => { setReelFile(event.target.files?.[0] ?? null); setLocalNotice(null); }} />
       </label>
       <button className="secondary-button" type="button" onClick={() => void addLocalReel()} disabled={busy || !sourceId || !reelFile}>
