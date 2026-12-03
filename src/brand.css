@@ -6,10 +6,19 @@
 .brand-edit-grid>*{min-width:0}.brand-edit-grid select,.brand-edit-grid input,.brand-edit-grid textarea{max-width:100%;min-width:0}
 
 .brand-kit-panel .panel-heading{margin-bottom:18px}
-.brand-edit-grid>label{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:7px;color:var(--color-ink-800);font-size:13px;font-weight:650;overflow-wrap:anywhere}
+.brand-edit-grid>label{display:flex;flex-direction:column;align-items:stretch;gap:7px;color:var(--color-ink-800);font-size:13px;font-weight:650;overflow-wrap:anywhere}
 .brand-edit-grid :is(input,textarea,select){width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--color-border-strong);border-radius:var(--radius-sm);background:var(--color-surface);color:var(--color-ink-950);font-size:16px;font-weight:400}
 .brand-edit-grid textarea{resize:vertical}
 .brand-kit-panel .field-help{margin:0;color:var(--color-ink-600)}
 .brand-kit-confirm{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding-top:12px;border-top:1px solid var(--color-border)}
 .brand-kit-confirm>.field-help{flex:1 1 270px;line-height:1.55}
 .brand-context-meta>div:first-child{flex-wrap:wrap}
+.brand-edit-grid select{
+  appearance:none;
+  padding-right:32px;
+  background-image:linear-gradient(45deg,transparent 50%,var(--color-ink-600) 50%),linear-gradient(135deg,var(--color-ink-600) 50%,transparent 50%);
+  background-position:right 16px center,right 11px center;
+  background-size:5px 5px;
+  background-repeat:no-repeat;
+  text-overflow:ellipsis;
+}

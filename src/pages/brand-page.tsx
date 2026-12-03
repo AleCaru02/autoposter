@@ -261,15 +261,15 @@ export function BrandPage() {
     <section className="panel brand-kit-panel">
       <div className="panel-heading"><div><h2>Brand Kit per post e caroselli</h2><p>Controlla identità rilevata e scegli il logo originale. Non confermare se i dati sono sbagliati.</p></div></div>
       <div className="brand-edit-grid">
-        <label className="full">Logo rilevato dal sito (HTTPS)<input type="url" value={draft.logoUrl} placeholder="https://azienda.it/logo.png" onChange={(event) => patch("logoUrl",event.target.value)} /></label>
+        <label className="full"><span>Logo rilevato dal sito (HTTPS)</span><input type="url" value={draft.logoUrl} placeholder="https://azienda.it/logo.png" onChange={(event) => patch("logoUrl",event.target.value)} /></label>
         {draft.logoUrl && /^https:\/\//i.test(draft.logoUrl) && <div className="full"><img src={draft.logoUrl} alt="Anteprima logo rilevato dal sito" style={{maxWidth:160,maxHeight:84,objectFit:"contain"}} referrerPolicy="no-referrer" /></div>}
-        <label className="full">Logo ufficiale da Libreria immagini<select value={draft.logoAssetId} onChange={(event)=>patch("logoAssetId",event.target.value)}>
-          <option value="">Nessuno selezionato — solo nome del brand</option>
+        <label className="full"><span>Logo ufficiale da Libreria immagini</span><select value={draft.logoAssetId} onChange={(event)=>patch("logoAssetId",event.target.value)}>
+          <option value="">Solo nome del brand</option>
           {logoAssets.map(asset=><option key={asset.id} value={asset.id}>{asset.name}</option>)}
         </select></label>
         <p className="field-help full">Per applicare il logo esatto ai nuovi visual, carica prima un PNG o JPEG nella Libreria e selezionalo qui. Un URL rilevato non è un logo confermato.</p>
-        <label>Font del brand (uno per riga)<textarea rows={3} value={draft.fonts.join("\n")} onChange={(event)=>patch("fonts", event.target.value.split("\n"))}/></label>
-        <label>Colori ufficiali (uno per riga)<textarea rows={3} value={draft.colors.join("\n")} onChange={(event)=>patch("colors", event.target.value.split("\n"))}/></label>
+        <label><span>Font del brand (uno per riga)</span><textarea rows={3} value={draft.fonts.join("\n")} onChange={(event)=>patch("fonts", event.target.value.split("\n"))}/></label>
+        <label><span>Colori ufficiali (uno per riga)</span><textarea rows={3} value={draft.colors.join("\n")} onChange={(event)=>patch("colors", event.target.value.split("\n"))}/></label>
         <div className="full brand-colors">{palette.slice(0,4).map((color,index)=><span key={index} title={color} style={{backgroundColor:color}}/>)}</div>
         <div className="full brand-kit-confirm"><button className="compact-action" type="button" disabled={autosave.status==="SAVING" || palette.length < 2} onClick={()=>{patch("brandKitApproved",true);}}>
           <Check size={15}/> {draft.brandKitApproved?"Identità confermata":"Conferma Brand Kit"}
