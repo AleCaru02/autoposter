@@ -335,6 +335,7 @@ export function SettingsPage() {
       <p><a className="compact-action" href="/app/social">Gestisci collegamenti</a></p>
     </section>
 
+    <section className="panel"><h2>Abbonamento</h2><NavLink className="secondary-button" to="/abbonamento">Gestisci abbonamento</NavLink></section>
     <section className="panel"><h2>Cancellazione account</h2><p className="field-help">La cancellazione definitiva dell’account non è ancora disponibile. Prima devono essere verificati proprietà delle attività, collegamenti social e conservazione dei dati.</p></section>
   </div>;
 }

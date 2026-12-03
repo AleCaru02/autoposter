@@ -128,8 +128,8 @@ export function BrandPage() {
       visual_identity: {
         ...existingVisualIdentity,
         detectedGoals: draft.detectedGoals,
-        observedColors: concreteColors(draft.colors),
-        observedFonts: draft.fonts.map((font)=>font.trim()).filter(Boolean).slice(0,6),
+        observedColors: concreteColors(listFromText(draft.colors.join("\n"))),
+        observedFonts: listFromText(draft.fonts.join("\n")).slice(0, 6),
         logoUrl: /^https:\/\//i.test(draft.logoUrl.trim()) ? draft.logoUrl.trim() : null,
         logoAssetId: /^[0-9a-f-]{36}$/i.test(draft.logoAssetId) ? draft.logoAssetId : null,
         brandKitApproved: draft.brandKitApproved,
@@ -248,30 +248,35 @@ export function BrandPage() {
   const contextSaveLabel = autosave.status === "SAVING" ? "Salvataggio…" : autosave.status === "WAITING" ? "Da salvare" : autosave.status === "ERROR" ? "Errore di salvataggio" : "Salvato";
   const contextSaveClass = autosave.status === "ERROR" ? "error" : autosave.status === "SAVING" ? "saving" : autosave.status === "WAITING" ? "waiting" : "saved";
 
-  return <div className="page-content"><header className="page-header"><div><p className="eyebrow">Brand · {draft.name}</p><h1>Identità dell’attività</h1><p>Il sistema usa il sito come base e mantiene i dati associati a questa attività.</p></div><div className="header-actions">{draft.website.trim() && <button className="compact-action" type="button" disabled={analyzing} onClick={() => void analyzeWebsite()}><RefreshCw size={15} className={analyzing ? "spin" : ""} /> {analyzing ? "Aggiornamento in corso…" : "Aggiorna dal sito"}</button>}</div></header>{(pageError || autosave.error) && <p className="form-error">{pageError || autosave.error}</p>}
+  const personal = selectedProfile.profile_type === "PERSONAL_BRAND";
+  const palette = concreteColors(listFromText(draft.colors.join("\n")));
+  const editorialProfile = <section className="panel brand-context-panel"><div className="panel-heading"><div><h2>{personal ? "Chi sei e cosa vuoi raccontare" : "Informazioni aggiuntive"}</h2><p>{personal ? "Raccogli esperienze, progetti, tono, temi per ogni canale e dettagli da tenere privati." : "Aggiungi dettagli non presenti sul sito che vuoi associare a questa attività."}</p></div></div>
+      <label className="brand-context-field"><span>{personal ? "Brief editoriale personale" : "Dettagli aggiuntivi"}</span><textarea rows={personal ? 11 : 7} maxLength={5000} aria-describedby="brand-context-helper" value={draft.userContext} placeholder="Es. servizi particolari, aree servite, modalità di lavoro, punti di forza o informazioni che non compaiono sul sito..." onChange={(event) => patch("userContext", event.target.value)} onBlur={() => void autosave.flush().catch(() => undefined)} /></label>
+      <div className="brand-context-meta" id="brand-context-helper"><div><p>Non inserire password, chiavi API o dati sensibili.</p><span>{draft.userContext.length}/5000</span></div><div className={`autosave-mini ${contextSaveClass}`} role="status" aria-live="polite"><span>Salvataggio automatico</span><strong>{contextSaveLabel}</strong></div></div>
+    </section>;
+
+  return <div className="page-content"><header className="page-header"><div><p className="eyebrow">Brand · {draft.name}</p><h1>{personal ? "Il tuo personal brand" : "Identità dell’attività"}</h1><p>Il sistema usa il sito come base e mantiene i dati associati a questa attività.</p></div><div className="header-actions">{draft.website.trim() && <button className="compact-action" type="button" disabled={analyzing} onClick={() => void analyzeWebsite()}><RefreshCw size={15} className={analyzing ? "spin" : ""} /> {analyzing ? "Aggiornamento in corso…" : "Aggiorna dal sito"}</button>}</div></header>{(pageError || autosave.error) && <p className="form-error">{pageError || autosave.error}</p>}
     <section className="panel brand-intelligence"><div className="panel-heading"><div><h2>Identità rilevata dal sito</h2><p>Dati ricavati dal sito e associati a questa attività.</p></div></div>{draft.colors.length > 0 && <div className="brand-colors">{draft.colors.slice(0, 8).map((color) => <span key={color} title={color} style={{ background: color }} />)}</div>}{visibleBrandSummary && <p className="brand-summary">{visibleBrandSummary}</p>}<div className="insight-groups">{draft.toneTraits.length > 0 && <div><small>Tono</small><div className="insight-chips">{draft.toneTraits.map((item) => <span key={item}>{item}</span>)}</div></div>}{draft.targetSegments.length > 0 && <div><small>Pubblico</small><ul className="brand-insight-list">{draft.targetSegments.map((item) => <li key={item}>{item}</li>)}</ul></div>}{draft.services.length > 0 && <div><small>Servizi</small><ul className="brand-insight-list brand-insight-list-services">{draft.services.map((item) => <li key={item}>{item}</li>)}</ul></div>}</div></section>
+    {personal && editorialProfile}
     <section className="panel brand-kit-panel">
       <div className="panel-heading"><div><h2>Brand Kit per post e caroselli</h2><p>Controlla identità rilevata e scegli il logo originale. Non confermare se i dati sono sbagliati.</p></div></div>
       <div className="brand-edit-grid">
-        <label className="full">Logo rilevato dal sito (HTTPS)<input type="url" value={draft.logoUrl} placeholder="https://azienda.it/logo.png" onChange={(event) => patch("logoUrl",event.target.value)} /></label>
+        <label className="full"><span>Logo rilevato dal sito (HTTPS)</span><input type="url" value={draft.logoUrl} placeholder="https://azienda.it/logo.png" onChange={(event) => patch("logoUrl",event.target.value)} /></label>
         {draft.logoUrl && /^https:\/\//i.test(draft.logoUrl) && <div className="full"><img src={draft.logoUrl} alt="Anteprima logo rilevato dal sito" style={{maxWidth:160,maxHeight:84,objectFit:"contain"}} referrerPolicy="no-referrer" /></div>}
-        <label className="full">Logo ufficiale da Libreria immagini<select value={draft.logoAssetId} onChange={(event)=>patch("logoAssetId",event.target.value)}>
-          <option value="">Nessuno selezionato — solo nome del brand</option>
+        <label className="full"><span>Logo ufficiale da Libreria immagini</span><select value={draft.logoAssetId} onChange={(event)=>patch("logoAssetId",event.target.value)}>
+          <option value="">Solo nome del brand</option>
           {logoAssets.map(asset=><option key={asset.id} value={asset.id}>{asset.name}</option>)}
         </select></label>
         <p className="field-help full">Per applicare il logo esatto ai nuovi visual, carica prima un PNG o JPEG nella Libreria e selezionalo qui. Un URL rilevato non è un logo confermato.</p>
-        <label className="full">Font del brand (uno per riga)<textarea rows={2} value={draft.fonts.join("\n")} onChange={(event)=>patch("fonts",listFromText(event.target.value))}/></label>
-        <label className="full">Colori ufficiali (uno per riga)<textarea rows={3} value={draft.colors.join("\n")} onChange={(event)=>patch("colors",listFromText(event.target.value))}/></label>
-        <div className="full brand-colors">{draft.colors.slice(0,4).map((color,index)=><span key={index} title={color} style={{backgroundColor:color}}/>)}</div>
-        <div className="full"><button className="compact-action" type="button" disabled={autosave.status==="SAVING" || draft.colors.length<2} onClick={()=>{patch("brandKitApproved",true);}}>
+        <label><span>Font del brand (uno per riga)</span><textarea rows={3} value={draft.fonts.join("\n")} onChange={(event)=>patch("fonts", event.target.value.split("\n"))}/></label>
+        <label><span>Colori ufficiali (uno per riga)</span><textarea rows={3} value={draft.colors.join("\n")} onChange={(event)=>patch("colors", event.target.value.split("\n"))}/></label>
+        <div className="full brand-colors">{palette.slice(0,4).map((color,index)=><span key={index} title={color} style={{backgroundColor:color}}/>)}</div>
+        <div className="full brand-kit-confirm"><button className="compact-action" type="button" disabled={autosave.status==="SAVING" || palette.length < 2} onClick={()=>{patch("brandKitApproved",true);}}>
           <Check size={15}/> {draft.brandKitApproved?"Identità confermata":"Conferma Brand Kit"}
         </button><p className="field-help">{draft.brandKitApproved?"Brand Kit confermato. Le modifiche future richiederanno nuova conferma.":"Conferma almeno due colori verificati. Il font originale sarà usato soltanto quando disponibile per il rendering; altrimenti si utilizza un sostituto."}</p></div>
       </div>
     </section>
-    <section className="panel brand-context-panel"><div className="panel-heading"><div><h2>Informazioni aggiuntive</h2><p>Aggiungi dettagli non presenti sul sito che vuoi associare a questa attività.</p></div></div>
-      <label className="brand-context-field"><span>Dettagli aggiuntivi</span><textarea rows={7} maxLength={5000} aria-describedby="brand-context-helper" value={draft.userContext} placeholder="Es. servizi particolari, aree servite, modalità di lavoro, punti di forza o informazioni che non compaiono sul sito..." onChange={(event) => patch("userContext", event.target.value)} onBlur={() => void autosave.flush().catch(() => undefined)} /></label>
-      <div className="brand-context-meta" id="brand-context-helper"><div><p>Non inserire password, chiavi API o dati sensibili.</p><span>{draft.userContext.length}/5000</span></div><div className={`autosave-mini ${contextSaveClass}`} role="status" aria-live="polite"><span>Salvataggio automatico</span><strong>{contextSaveLabel}</strong></div></div>
-    </section>
+    {!personal && editorialProfile}
     {selectedProfile.profile_type === "PERSONAL_BRAND" && <><PersonalBrandVisualIdentityPanel profileId={selectedProfile.id} /><PersonalBrandSourcesPanel personalBrandProfileId={selectedProfile.id} profiles={profiles} /></>}
     <section className="panel brand-goals-panel"><h2>Obiettivi</h2><p className="section-hint">Seleziona gli obiettivi principali e, se serve, disattiva quelli specifici rilevati dal sito.</p>
       <div className="brand-goal-section"><small>Obiettivi principali</small><div className="goal-options">{primaryGoals.map((goal) => <button className={`goal-chip ${draft.goals.includes(goal) ? "selected" : ""}`} type="button" key={goal} aria-pressed={draft.goals.includes(goal)} onClick={() => toggleGoal(goal)}>{goal}</button>)}</div></div>
@@ -291,7 +296,7 @@ export function BrandPage() {
       </div></section>
       <section className="brand-edit-group"><div className="brand-edit-heading"><h3>Identità visiva</h3><p>Usa solo elementi realmente confermati per questa attività.</p></div><div className="brand-edit-grid">
         <label className="full">Stile visivo<textarea rows={3} value={draft.visualSummary} onChange={(event) => patch("visualSummary", event.target.value)} /></label>
-        <label className="full">Colori del brand <span className="field-help">Codici colore separati da virgola o uno per riga</span><textarea rows={3} value={draft.colors.join("\n")} onChange={(event) => patch("colors", listFromText(event.target.value))} /></label>
+        <label className="full">Colori del brand <span className="field-help">Codici colore separati da virgola o uno per riga</span><textarea rows={3} value={draft.colors.join("\n")} onChange={(event) => patch("colors", event.target.value.split("\n"))} /></label>
       </div></section>
       <div className="form-actions"><span className="save-state" role="status" aria-live="polite">{autosave.status === "SAVING" ? "Salvataggio…" : autosave.status === "WAITING" ? "Modifiche da salvare" : autosave.status === "SAVED" ? "Modifiche salvate" : ""}</span><button className="compact-action save-action" type="button" disabled={autosave.status === "SAVING"} onClick={() => void autosave.flush().catch(() => undefined)}><Check size={15} /> Salva modifiche</button></div>
     </div></details>

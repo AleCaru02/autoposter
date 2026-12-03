@@ -5,6 +5,7 @@ import { AppShell } from "./components/app-shell";
 import { OAuthReturnGate } from "./components/oauth-return-gate";
 import { AdminImpersonationRouteAction } from "./components/admin-impersonation-route-action";
 import { ProfileProvider, useProfiles } from "./features/profiles/profile-context";
+import { purchasePath } from "./features/billing/purchase-intent";
 
 const LoginPage = lazy(() => import("./pages/auth-pages").then((module) => ({ default: module.LoginPage })));
 const GoogleAccountLinkPage = lazy(() => import("./pages/google-account-link-page").then((module) => ({ default: module.GoogleAccountLinkPage })));
@@ -26,6 +27,8 @@ const LearningPage = lazy(() => import("./pages/learning-page").then((module) =>
 const AssetsPage = lazy(() => import("./pages/assets-page").then((module) => ({ default: module.AssetsPage })));
 const PrivacyPage = lazy(() => import("./pages/legal-pages").then((module) => ({ default: module.PrivacyPage })));
 const TermsPage = lazy(() => import("./pages/legal-pages").then((module) => ({ default: module.TermsPage })));
+const CommercialPage = lazy(() => import("./pages/commercial-page").then((module) => ({ default: module.CommercialPage })));
+const PurchasePage = lazy(() => import("./pages/commercial-page").then((module) => ({ default: module.PurchasePage })));
 const AdminBackoffice = lazy(() => import("./pages/admin-pages").then((module) => ({ default: module.AdminBackoffice })));
 
 function PageFallback() {
@@ -81,6 +84,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
   const { checking, user } = useConfirmedSession();
   if (checking && !user) return <main className="center-state">Verifica sessione…</main>;
+  if (!user && location.pathname === "/abbonamento") return <Navigate to={`/registrazione${location.search}`} replace />;
   if (!user) return <Navigate to={location.pathname === "/collega-google" ? "/login?oauth=provider_account_not_linked" : "/login"} replace />;
   return children;
 }
@@ -89,6 +93,8 @@ function RequireProfile() {
   const { profiles, loading, error, reload } = useProfiles();
   if (loading) return <main className="center-state">Caricamento attività…</main>;
   if (error) return <main className="center-state profile-load-error"><section><h1>Non riesco a caricare le tue attività</h1><p>I dati non sono stati cancellati. Controlla la sessione e riprova.</p><p role="status">{error}</p><button className="primary-button" type="button" onClick={() => void reload()}>Riprova</button></section></main>;
+  const pendingPurchase = purchasePath();
+  if (pendingPurchase) return <Navigate to={pendingPurchase} replace />;
   if (profiles.length === 0) return <Navigate to="/onboarding" replace />;
   return <AppShell />;
 }
@@ -104,6 +110,8 @@ export default function App() {
     <Route path="/" element={<RootRedirect />} />
     <Route path="/login" element={<LoginPage />} />
     <Route path="/registrazione" element={<RegisterPage />} />
+    <Route path="/servizio" element={<CommercialPage />} />
+    <Route path="/abbonamento" element={<RequireAuth><PurchasePage /></RequireAuth>} />
     <Route path="/collega-google" element={<RequireAuth><GoogleAccountLinkPage /></RequireAuth>} />
     <Route path="/password-dimenticata" element={<ForgotPasswordPage />} />
     <Route path="/reimposta-password" element={<ResetPasswordPage />} />

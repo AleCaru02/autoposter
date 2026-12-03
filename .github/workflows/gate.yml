@@ -264,6 +264,8 @@ jobs:
       - { name: Checkout, uses: actions/checkout@v4 }
       - name: Fresh database migration chain
         run: bash scripts/ci-fresh-db.sh
+      - name: Commercial billing activation, quota and isolation
+        run: psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -f tests/commercial-billing.sql
       - name: Scheduling certification database behavior
         run: psql "${DATABASE_URL}" -v ON_ERROR_STOP=1 -f tests/scheduling-certification.sql
       - name: First profile package fallback database regression

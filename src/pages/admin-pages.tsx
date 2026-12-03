@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Navigate, NavLink, Route, Routes, useParams } from "react-router-dom";
-import { Building2, LayoutDashboard, ScrollText, ShieldCheck, Users } from "lucide-react";
+import { Building2, LayoutDashboard, MessageSquareText, ScrollText, ShieldCheck, Users } from "lucide-react";
 import { adminRequest } from "../lib/admin-api";
 import { AdminAuditPage } from "./admin-audit-page";
 import { AdminBanPanel } from "./admin-ban-panel";
@@ -99,6 +99,7 @@ function AdminShell({ children }: { children: ReactNode }) {
         <NavLink to="/admin/clienti"><Users size={18} />Clienti</NavLink>
         <NavLink to="/admin/attivita"><Building2 size={18} />Attività</NavLink>
         <NavLink to="/admin/audit"><ScrollText size={18} />Audit</NavLink>
+        <NavLink to="/admin/preventivi"><MessageSquareText size={18} />Preventivi</NavLink>
       </nav>
       <NavLink className="admin-customer-link" to="/app/dashboard">Torna alla dashboard</NavLink>
     </aside>
@@ -276,6 +277,44 @@ function ActivitiesPage() {
   return <><header className="admin-page-header"><div><span>Amministrazione</span><h1>Attività</h1><p>{data.activities.length} profili disponibili.</p></div></header><section className="admin-list-toolbar admin-activity-toolbar" aria-label="Filtri attività"><label><span>Cerca attività</span><input type="search" placeholder="Attività o proprietario" value={query} onChange={(event) => setQuery(event.target.value)} /></label><strong>{activities.length} risultat{activities.length === 1 ? "o" : "i"}</strong></section>{activities.length ? <div className="admin-card-list">{activities.map((profile) => <article key={profile.id}><div><strong>{profile.name}</strong><span>{profile.owner_name || profile.owner_email || "Proprietario non disponibile"}</span></div><div><span className={`admin-status-text ${profile.onboarding_completed ? "ready" : "warning"}`}>{profile.onboarding_completed ? "Onboarding completato" : "Onboarding incompleto"}</span><span>{profile.social_connections ?? 0} social collegati</span></div></article>)}</div> : <div className="admin-empty admin-filter-empty"><strong>Nessuna attività trovata.</strong><span>Prova con un altro nome o proprietario.</span></div>}</>;
 }
 
+function CommercialOfferForm({ userId, priceId }: { userId: string; priceId: string | null }) {
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  return <form className="auth-form" onSubmit={async (event) => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    setBusy(true);
+    setMessage("");
+    try {
+      await adminRequest("/api/billing?action=admin-offer", {
+        method: "POST", body: JSON.stringify({ userId, priceId: formData.get("priceId") }),
+      });
+      setMessage("Preventivo disponibile nell’account del cliente.");
+    } catch {
+      setMessage("Impossibile salvare il preventivo. Controlla che il prezzo Stripe sia mensile, attivo e in euro.");
+    } finally { setBusy(false); }
+  }}>
+    <label>ID del prezzo mensile su Stripe<input name="priceId" required pattern="price_[a-zA-Z0-9]+" defaultValue={priceId ?? ""} placeholder="price_…" /></label>
+    <button className="secondary-button" disabled={busy} type="submit">{busy ? "Salvataggio…" : "Salva preventivo"}</button>
+    {message && <p role="status">{message}</p>}
+  </form>;
+}
+
+function CommercialQuotesPage() {
+  const { data, error, loading } = useAdminData<{ quotes: Array<{ auth_user_id: string; name: string | null; email: string; brief: string; updated_at: string; custom_price_id: string | null }> }>("/api/billing?action=admin-quotes");
+  if (loading) return <Loading />;
+  if (error || !data) return <ErrorState message={error || "Richieste non disponibili."} />;
+  return <>
+    <header className="admin-page-header"><div><h1>Preventivi su misura</h1><p>Richieste ricevute dal sito commerciale.</p></div></header>
+    <div className="admin-card-list">{data.quotes.length ? data.quotes.map((quote) => <article key={quote.auth_user_id}>
+      <div><strong>{quote.name ?? "Cliente"}</strong><span>{quote.email}</span><p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{quote.brief}</p>
+        <CommercialOfferForm userId={quote.auth_user_id} priceId={quote.custom_price_id} />
+      </div>
+      <span>{formatDate(quote.updated_at)}</span>
+    </article>) : <div className="admin-empty">Nessuna richiesta ricevuta.</div>}</div>
+  </>;
+}
+
 export function AdminBackoffice() {
   const [state, setState] = useState<"CHECKING" | "ALLOWED" | "DENIED">("CHECKING");
   useEffect(() => {
@@ -295,6 +334,7 @@ export function AdminBackoffice() {
     <Route path="clienti/:id" element={<CustomerDetailPage />} />
     <Route path="attivita" element={<ActivitiesPage />} />
     <Route path="audit" element={<AdminAuditPage />} />
+    <Route path="preventivi" element={<CommercialQuotesPage />} />
     <Route path="*" element={<Navigate to="/admin" replace />} />
   </Routes></AdminShell>;
 }

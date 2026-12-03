@@ -1,8 +1,9 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { NavLink, useNavigate, useSearchParams } from "react-router-dom";
 import { authClient } from "../lib/neon-client";
 import { ProductBrand } from "../components/product-brand";
+import { purchasePath, selectPurchase } from "../features/billing/purchase-intent";
 
 const AUTH_TIMEOUT_MS = 12_000;
 
@@ -116,7 +117,7 @@ export function LoginPage() {
         setError("Email o password non corretti.");
         return;
       }
-      navigate(oauthError === "provider_account_not_linked" ? "/collega-google" : "/app/dashboard", { replace: true });
+      navigate(oauthError === "provider_account_not_linked" ? "/collega-google" : purchasePath() ?? "/app/dashboard", { replace: true });
     } catch (reason) {
       setError(readableAuthError(reason, "Accesso non riuscito. Riprova."));
     } finally {
@@ -204,6 +205,9 @@ export function ResetPasswordPage() {
 
 export function RegisterPage() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const selectedPlan = params.get("piano");
+  useEffect(() => { if (selectedPlan) selectPurchase(selectedPlan); }, [selectedPlan]);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -221,7 +225,7 @@ export function RegisterPage() {
         setError("Registrazione non riuscita. Se hai già un account, prova ad accedere o a recuperare la password.");
         return;
       }
-      navigate("/onboarding", { replace: true });
+      navigate(purchasePath() ?? "/onboarding", { replace: true });
     } catch (reason) {
       setError(readableAuthError(reason, "Registrazione non riuscita. Riprova."));
     } finally {

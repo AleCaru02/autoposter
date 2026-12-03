@@ -1,4 +1,5 @@
 import { neon } from "@neondatabase/serverless";
+import { billingMode, commercialAccount, hasExistingWorkspace } from "./commercial-billing.js";
 
 export type ProfileType = "BUSINESS" | "PERSONAL_BRAND";
 
@@ -75,6 +76,20 @@ export async function provisionOnboardingProfile(databaseUrl: string, authUserId
   const fingerprint = await sha256(JSON.stringify(normalized));
   const slug = slugify(name, operationId);
   const sql = neon(databaseUrl);
+  if (billingMode()) {
+    const account = await commercialAccount(sql, authUserId);
+    if (account || !await hasExistingWorkspace(sql, authUserId)) {
+      if (!account?.active) throw new Error("COMMERCIAL_SUBSCRIPTION_REQUIRED");
+      const commercial = await sql`
+        select * from public.provision_commercial_profile(
+          ${authUserId}, ${operationId}::uuid, ${fingerprint}, ${name}, ${slug},
+          ${websiteUrl}, ${industry}, ${resolvedProfileType}
+        )
+      ` as unknown as ProvisionedProfile[];
+      if (!commercial[0]) throw new Error("ONBOARDING_PROVISIONING_FAILED");
+      return commercial[0];
+    }
+  }
   const rows = await sql`
     select * from public.provision_onboarding_profile(
       ${authUserId}, ${operationId}::uuid, ${fingerprint}, ${name}, ${slug},
