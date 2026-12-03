@@ -34,4 +34,11 @@ assert.match(source,/const mediaProblem = contentQaMediaPreflight\(variant, slid
 const migration=readFileSync(new URL("../db/migrations/20261117_reel_video_qa_invalidation.sql",import.meta.url),"utf8");
 assert.match(migration,/NEW\.image_asset_id,NEW\.video_asset_id,NEW\.eligible/);
 assert.match(migration,/OLD\.image_asset_id,OLD\.video_asset_id,OLD\.eligible/);
+const creativeGate=readFileSync(new URL("../db/migrations/20261202_zz_reel_creative_review.sql",import.meta.url),"utf8");
+assert.match(creativeGate,/review\.video_asset_id=NEW\.video_asset_id/);
+assert.match(creativeGate,/review\.qa_fingerprint=NEW\.qa_fingerprint/);
+assert.match(creativeGate,/review\.review_transaction=pg_current_xact_id\(\)/);
+const preview=readFileSync(new URL("../src/components/reel-variant-preview.tsx",import.meta.url),"utf8");
+assert.match(preview,/\.eq\("id", videoAssetId\)/);
+assert.doesNotMatch(preview,/order\("created_at"/);
 console.log("REEL technical media, QA fingerprint and approval invalidation: PASS");

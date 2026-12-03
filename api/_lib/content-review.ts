@@ -2,6 +2,12 @@ import { neon } from "@neondatabase/serverless";
 
 export type ContentReviewStatus = "PENDING" | "APPROVED" | "CHANGES_REQUESTED";
 
+export type ReelCreativeReview = {
+  videoAssetId: string;
+  qaFingerprint: string;
+  checks: { visual: boolean; voice: boolean; editorial: boolean };
+};
+
 export type ContentReviewInput = {
   profileId: string;
   contentId: string;
@@ -15,6 +21,7 @@ export type ContentReviewInput = {
   altText: string;
   approvalStatus: ContentReviewStatus;
   rejectedReason?: string | null;
+  reelReview?: ReelCreativeReview;
 };
 
 export type ContentReviewResult = {
@@ -65,6 +72,14 @@ function normalizedInput(input: ContentReviewInput) {
   if (typeof input.expectedUpdatedAt !== "string" || Number.isNaN(Date.parse(input.expectedUpdatedAt))) throw new Error("CONTENT_REVIEW_INPUT_INVALID");
   if (typeof input.approvalStatus !== "string" || !REVIEW_STATUSES.has(input.approvalStatus) || typeof input.caption !== "string" || !input.caption.trim()) throw new Error("CONTENT_REVIEW_INPUT_INVALID");
   if (![input.hook, input.cta, input.visualBrief, input.altText].every((value) => typeof value === "string") || !Array.isArray(input.hashtags) || !input.hashtags.every((tag) => typeof tag === "string")) throw new Error("CONTENT_REVIEW_INPUT_INVALID");
+  if (input.reelReview !== undefined) {
+    const review = input.reelReview;
+    if (input.approvalStatus !== "APPROVED" || !review
+      || typeof review.videoAssetId !== "string" || !UUID.test(review.videoAssetId)
+      || typeof review.qaFingerprint !== "string" || !review.qaFingerprint.trim() || review.qaFingerprint.length > 160
+      || review.checks?.visual !== true || review.checks.voice !== true || review.checks.editorial !== true)
+      throw new Error("CONTENT_REVIEW_REEL_CHECKS_REQUIRED");
+  }
   return {
     ...input,
     hook: input.hook.trim(),
@@ -88,24 +103,18 @@ export async function reviewContentVariant(databaseUrl: string, authUserId: stri
     limit 1
   ` as unknown as PreviousVariant[];
   const previous = previousRows[0] ?? null;
-  const rows = await sql`
-    select variant_id::text, approval_status, workflow_status, content_status, updated_at::text
-    from public.review_content_variant_v2(
-      ${authUserId},
-      ${input.profileId}::uuid,
-      ${input.contentId}::uuid,
-      ${input.variantId}::uuid,
-      ${input.expectedUpdatedAt}::timestamptz,
-      ${input.hook},
-      ${input.caption},
-      ${input.cta},
-      ${JSON.stringify(input.hashtags)}::jsonb,
-      ${input.visualBrief},
-      ${input.altText},
-      ${input.approvalStatus},
-      ${input.rejectedReason}
-    )
-  ` as unknown as Array<{ variant_id: string; approval_status: ContentReviewStatus; workflow_status: ContentReviewResult["workflowStatus"]; content_status: ContentReviewResult["contentStatus"]; updated_at: string }>;
+  const common = [authUserId, input.profileId, input.contentId, input.variantId, input.expectedUpdatedAt,
+    input.hook, input.caption, input.cta, JSON.stringify(input.hashtags), input.visualBrief, input.altText];
+  const invocation = input.reelReview
+    ? "public.review_reel_variant_v1($1,$2::uuid,$3::uuid,$4::uuid,$5::timestamptz,$6,$7,$8,$9::jsonb,$10,$11,$12::uuid,$13,$14::jsonb)"
+    : "public.review_content_variant_v2($1,$2::uuid,$3::uuid,$4::uuid,$5::timestamptz,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)";
+  const args = input.reelReview
+    ? [...common, input.reelReview.videoAssetId, input.reelReview.qaFingerprint, JSON.stringify(input.reelReview.checks)]
+    : [...common, input.approvalStatus, input.rejectedReason];
+  const rows = await sql.query(`select variant_id::text, approval_status, workflow_status, content_status, updated_at::text from ${invocation}`, args) as unknown as Array<{
+    variant_id: string; approval_status: ContentReviewStatus; workflow_status: ContentReviewResult["workflowStatus"];
+    content_status: ContentReviewResult["contentStatus"]; updated_at: string;
+  }>;
   const result = rows[0];
   if (!result) throw new Error("CONTENT_REVIEW_FAILED");
 

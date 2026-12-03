@@ -1,9 +1,10 @@
 import { parseHiggsfieldCredentials } from "./higgsfield.js";
+import { CINEMATIC_MODEL } from "./reel/reel-cinematic.js";
 
 /**
- * Opt-in paid video generation adapter for a future Reel pipeline.
+ * Opt-in paid video generation adapter for the Reel studio.
  * NOT a Reel publisher and never called by the existing Autopilot schedule.
- * Live requests require a provider-side quote and an explicit budget authorization.
+ * Live requests require a configured billing estimate and explicit budget authorization.
  *
  * Provider contract:
  * https://open.higgsfield.ai/models/kling-video/v4.0/text-to-video/api-reference
@@ -20,7 +21,6 @@ export type ReelVideoJob = {requestId:string;statusUrl:string;status:"queued"|"i
 export type ReelVideoPoll = {requestId:string;status:string;videoUrl:string|null;errorCode:string|null};
 
 const HOST="https://api.higgsfield.ai";
-const MODEL="kling-video/v4.0/text-to-video";
 const VALID_ID=/^[a-zA-Z0-9_-]{1,128}$/;
 
 function assertCredentials(env:ReelProviderEnv) {
@@ -46,8 +46,9 @@ export async function submitHiggsfieldReel(input:{
   const auth=assertCredentials(input.env);
   validateReelProviderQuote(input.clip);
   const fetcher=input.fetcher??fetch;
-  const response=await fetcher(`${HOST}/${MODEL}`,{
+  const response=await fetcher(`${HOST}/${CINEMATIC_MODEL}`,{
     method:"POST",headers:{"Authorization":auth,"Content-Type":"application/json"},
+    redirect:"error",signal:AbortSignal.timeout(30_000),
     body:JSON.stringify({
       prompt:input.clip.prompt.trim(),
       duration:input.clip.durationSeconds,
@@ -67,7 +68,7 @@ export async function submitHiggsfieldReel(input:{
 export async function pollHiggsfieldReel(input:{env:ReelProviderEnv;requestId:string;fetcher?:typeof fetch}):Promise<ReelVideoPoll> {
   const auth=assertCredentials(input.env);
   const id=validJobId(input.requestId);
-  const response=await (input.fetcher??fetch)(`${HOST}/requests/${encodeURIComponent(id)}/status`,{headers:{"Authorization":auth}});
+  const response=await (input.fetcher??fetch)(`${HOST}/requests/${encodeURIComponent(id)}/status`,{headers:{"Authorization":auth},redirect:"error",signal:AbortSignal.timeout(12_000)});
   if(!response.ok)throw new Error(`REEL_PROVIDER_STATUS_HTTP_${response.status}`);
   const body=await response.json() as Record<string,unknown>;
   const status=typeof body.status==="string"?body.status.toLowerCase():"unknown";

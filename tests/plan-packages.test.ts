@@ -39,7 +39,10 @@ const higgsfieldMigration = readFileSync(new URL("../db/migrations/20260929_z_hi
 const contentQaMigration = readFileSync(new URL("../db/migrations/20260930_content_qa.sql", import.meta.url), "utf8");
 const reelMigration = readFileSync(new URL("../db/migrations/20261114_reel_render_jobs.sql", import.meta.url), "utf8");
 const avatarMigration = readFileSync(new URL("../db/migrations/20261117_identity_avatar.sql", import.meta.url), "utf8");
-const packageMigrationChain = `${migration}\n${higgsfieldMigration}\n${contentQaMigration}\n${reelMigration}\n${avatarMigration}`;
+const budgetReelMigration = readFileSync(new URL("../db/migrations/20261202_zz_reel_budget_video.sql", import.meta.url), "utf8");
+const packageMigrationChain = `${migration}\n${higgsfieldMigration}\n${contentQaMigration}\n${reelMigration}\n${avatarMigration}\n${budgetReelMigration}`;
+assert.match(budgetReelMigration, /'personal_operator', 1, 'video\.reel\.budget\.script', true, 'COUNT_PER_MONTH', 30/);
+assert.match(budgetReelMigration, /'personal_operator', 1, 'video\.reel\.clip\.generate', true, 'COUNT_PER_MONTH', 180/);
 assert.match(migration, /CREATE TABLE IF NOT EXISTS public\.entitlement_packages/i);
 assert.match(migration, /CREATE TABLE IF NOT EXISTS public\.entitlement_package_capabilities/i);
 assert.match(migration, /CREATE TABLE IF NOT EXISTS public\.profile_entitlement_package_assignments/i);

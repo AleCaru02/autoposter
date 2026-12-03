@@ -3,7 +3,8 @@ import fs from "node:fs";
 import { buildImagePrompt, estimateImageCost, estimateImageCostUsd, generateOpenAIImage, imageAspectRatioForFormat, imageSizeForFormat } from "../api/_lib/openai-image.js";
 import { normalizeBrandVisualIdentity } from "../api/_lib/brand-visual-identity.js";
 import { estimateTerraCostUsd } from "../api/_lib/openai-text.js";
-import { selectCreativeTemplate, editorialPlacementForContent, socialCreativeDirection, socialCopySkillPrompt, creativeConceptIssues } from "../api/_lib/social-creative-direction.js";
+import { selectCreativeTemplate, editorialPlacementForContent, socialCreativeDirection, socialCopySkillPrompt, creativeConceptIssues, carouselSlideArtDirection } from "../api/_lib/social-creative-direction.js";
+import { preflightDeterministicTypography } from "../api/_lib/deterministic-text-compositor.js";
 import { assertAutopilotGraphicBrief, explicitGraphicHeadline, visualHeadlineForBrief } from "../api/_lib/visual-headline.js";
 
 const calls: Array<{ url: string; body: Record<string, any>; headers: Record<string, string> }> = [];
@@ -104,6 +105,11 @@ const photoLedPrompt = buildImagePrompt({
 assert.match(photoLedPrompt,/TERZO INFERIORE/);
 assert.match(photoLedPrompt,/primi 60% superiori/);
 assert.doesNotMatch(photoLedPrompt,/Riserva una zona editoriale pulita nel TERZO SUPERIORE/);
+assert.match(carouselSlideArtDirection(1, "Presenta il dubbio"), /Copertina: mostra un contrasto/);
+assert.match(carouselSlideArtDirection(3, "Confronta i due casi"), /per un confronto mostra una tensione fisica/);
+const storyLayout = await preflightDeterministicTypography({ width: 1440, height: 2560, brand: "Il Tuo Property Manager",
+  headline: "Il costo nascosto di ogni check-in", style: { layout: "BOTTOM_GRADIENT" } });
+assert.ok(storyLayout.blocks.every((block) => block.box.y + block.measuredHeight <= 0.8 * 2560), "copy stays above Story controls");
 
 assert.match(prompt, /SISTEMA VISIVO PERSONAL BRAND/);
 assert.match(prompt, /feed editoriale coerente/i);
@@ -200,7 +206,7 @@ assert.equal(result.mediaManager.responseId, "resp_media_test");
 assert.equal(result.mediaManager.requestId, "req_media_test");
 assert.equal(result.quality, "high");
 assert.equal(result.outputFormat, "png");
-assert.equal(result.promptVersion, "2026-10-11-images-2.5");
+assert.equal(result.promptVersion, "2026-12-02-images-2.5");
 assert.equal(result.mimeType, "image/png");
 assert.equal(result.requestId, "req_image_test");
 assert.match(result.generationPrompt, /Palette del profilo da rispettare/);

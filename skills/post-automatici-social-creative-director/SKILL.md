@@ -38,3 +38,18 @@ Unacceptable: a generic apartment, a notebook/keys foreground, a white transpare
 - An OpenAI API call may happen only after budget, entitlement, media geometry and brand/layout preflight.
 - QA PASS enables owner review, not publication. Global social auto-publishing stays disabled.
 - Apply `problema → correzione → verifica → PASS → prossimo problema`, including iPhone preview.
+
+## Reel review
+
+- Use the approved 48-second check-in Reel as the editing reference. Export 30–60 seconds at 1080 × 1920 with readable Italian subtitles and animation tied to an action or consequence in the scene. The fixed budget preset exports exactly 30 seconds.
+- Generate new faceless footage. Use short cuts with movement inside each shot and let objects respond to the gesture. Check each contact, recurring prop and item of clothing at the actual cut points. A camera move over a still does not meet the live Reel requirement.
+- For local 3D scenes, set a primary action and a visible result before moving the camera. Use a steady camera path with varied shot sizes. Check object orientation and framing at the start, contact and final state. A key lines up with its slot before turning, and a door pivots on its hinge.
+- Watch the edit muted at phone size. Make each instruction recognizable through the place, props and action. Repeat identifying details across cuts and choose materials that read at the shot distance, such as wood grain on a door or paving joints on a sidewalk.
+- When a Reel calls for a cartoon, use a recurring original character, readable poses and prop reactions timed to each gesture. The local check-in storyboard is available through `reel:locale --cartone`.
+- Use Italian Kokoro Sara (`if_sara`). Write the words as they should be spoken, with brief breaths and pauses of at most one second, including the opening and ending. Mix for −14 LUFS and keep the voice clear above effects. Reject a Reel when the dry voice fails the pause check or the final MP4 fails audio or duration QA.
+
+- Start from the chosen content item's theme, objective, pillar, angle and CTA. Retain the approved message and exact CTA, including a closing without a CTA when the plan calls for it.
+- Use the active profile's recorded name, editorial tone and visual identity. Use the palette as an accent when it fits the scene. Keep names and logos in deterministic overlays where relevant and never invent a person or location that represents the profile.
+- Describe the orientation of tools, who holds them, their contact points and the before/after state in the storyboard. Check hands, posture, garments, silhouettes, motion within each shot and continuity at each cut in the exported video.
+- Adapt the copy for continuous, conversational Italian. Listen to the finished mix and confirm pronunciation, cadence, pauses, legibility and cue timing. Flag robotic delivery or effects that cover the voice for revision. A transcript or loudness measurement alone does not establish a natural reading.
+- Watch the exact video attached to the variant. Confirm visual, voice and editorial checks in Revisioni after the technical QA passes. A revised video or QA fingerprint requires a new review. Keep failed cuts and unaudited narration in review.

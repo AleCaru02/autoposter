@@ -1,6 +1,8 @@
 import { neon } from "@neondatabase/serverless";
 import type { RenderJob, ReelArtifacts, ReelStep, ReelContext } from "./reel-pipeline.js";
+import { SARA_NARRATION_MODEL, SARA_NARRATION_VOICE } from "./sara-tts.js";
 import { normalizeDurationPolicy, resolveDurationPolicy, type ReelDurationPolicy } from "./reel-duration.js";
+import { readCinematicQuote, type CinematicQuote } from "./reel-cinematic.js";
 
 /**
  * Persistence for render_jobs. Every write after a claim is guarded by claim_token, so a
@@ -38,11 +40,12 @@ function toJob(row: JobRow): RenderJob {
     cost_usd: Number(row.cost_usd) || 0,
     dry_run: Boolean(row.input && typeof row.input === "object" && (row.input as Record<string, unknown>).dryRun === true),
     duration: inputDuration(row.input),
+    cinematic: readCinematicQuote((row.input as { cinematic?: unknown } | null)?.cinematic),
     kind: row.kind === "REEL_AVATAR" ? "REEL_AVATAR" : "REEL_FACELESS",
   };
 }
 
-export async function enqueueReelJob(sql: Sql, input: { profileId: string; sourceVariantId: string; requestId: string; requestedBy: string | null; dryRun?: boolean; duration?: unknown; kind?: "REEL_FACELESS" | "REEL_AVATAR" }) {
+export async function enqueueReelJob(sql: Sql, input: { profileId: string; sourceVariantId: string; requestId: string; requestedBy: string | null; dryRun?: boolean; duration?: unknown; kind?: "REEL_FACELESS" | "REEL_AVATAR"; cinematic?: CinematicQuote }) {
   const kind = input.kind ?? "REEL_FACELESS";
   const keyPrefix = kind === "REEL_AVATAR" ? "avatar" : "reel";
   const stepsTotal = kind === "REEL_AVATAR" ? 4 : 5;
@@ -65,17 +68,21 @@ export async function enqueueReelJob(sql: Sql, input: { profileId: string; sourc
   // One active job per source (unique partial index render_jobs_one_active_per_source): a double
   // click or a second tab with a new requestId gets the job already running, never a second paid run.
   const activeForSource = () => sql`
-    select id::text, state, false as created from public.render_jobs
+    select id::text, state, false as created, (input ? 'cinematic') as cinematic from public.render_jobs
     where profile_id=${input.profileId}::uuid and source_variant_id=${input.sourceVariantId}::uuid and kind=${kind}
       and state in ('QUEUED','RUNNING') and coalesce((input->>'dryRun')::boolean,false)=${dryRun}
-    order by created_at limit 1` as unknown as Promise<Array<{ id: string; state: string; created: boolean }>>;
+    order by created_at limit 1` as unknown as Promise<Array<{ id: string; state: string; created: boolean; cinematic: boolean }>>;
+  const reuse = (job: Awaited<ReturnType<typeof activeForSource>>[number]) => {
+    if (Boolean(job.cinematic) !== Boolean(input.cinematic)) throw new Error("REEL_CINEMATIC_SOURCE_BUSY");
+    return job;
+  };
   const existing = await activeForSource();
-  if (existing[0]) return existing[0];
+  if (existing[0]) return reuse(existing[0]);
   try {
     const rows = await sql`
       insert into public.render_jobs (profile_id,source_variant_id,kind,steps_total,idempotency_key,input,requested_by)
       values (${input.profileId}::uuid,${input.sourceVariantId}::uuid,${kind},${stepsTotal},${`${dryRun ? `${keyPrefix}-dry` : keyPrefix}:v1:${input.sourceVariantId}:${input.requestId}`},
-              ${JSON.stringify({ sourceVariantId: input.sourceVariantId, dryRun, duration })}::jsonb,${input.requestedBy})
+              ${JSON.stringify({ sourceVariantId: input.sourceVariantId, dryRun, duration, cinematic: input.cinematic })}::jsonb,${input.requestedBy})
       on conflict (idempotency_key) do update set updated_at=public.render_jobs.updated_at
       returning id::text, state, (xmax = 0) as created` as unknown as Array<{ id: string; state: string; created: boolean }>;
     return rows[0];
@@ -83,7 +90,7 @@ export async function enqueueReelJob(sql: Sql, input: { profileId: string; sourc
     // Lost the race against a concurrent enqueue for the same source: return the winner.
     if ((reason as { code?: string })?.code === "23505") {
       const winner = await activeForSource();
-      if (winner[0]) return winner[0];
+      if (winner[0]) return reuse(winner[0]);
     }
     throw reason;
   }
@@ -111,10 +118,10 @@ export async function saveRenderStep(sql: Sql, job: RenderJob, patch: { step: Re
 }
 
 /** Yields after a deadline: the work done is saved, the attempt is not consumed. */
-export async function yieldRenderJob(sql: Sql, job: RenderJob) {
+export async function yieldRenderJob(sql: Sql, job: RenderJob, retryInSeconds = 0) {
   await sql`
     update public.render_jobs
-    set state='QUEUED', claim_token=null, lease_expires_at=null, next_attempt_at=clock_timestamp(),
+    set state='QUEUED', claim_token=null, lease_expires_at=null, next_attempt_at=clock_timestamp()+make_interval(secs => ${retryInSeconds}),
         attempt_count=greatest(attempt_count-1,0), updated_at=clock_timestamp()
     where id=${job.id}::uuid and claim_token=${job.claim_token}::uuid and state='RUNNING'`;
 }
@@ -122,7 +129,7 @@ export async function yieldRenderJob(sql: Sql, job: RenderJob) {
 export function classifyRenderError(code: string) {
   if (/^(AI_BUDGET_|PROVIDER_COST_BUDGET|CAPABILITY_|AUTOPILOT_IMAGE_BUDGET|MODEL_ROUTER_BLOCKED_BUDGET)/.test(code)) return { state: "BLOCKED" as const, retryable: false };
   if (/^OPENAI_[A-Z_]+_HTTP_(400|401|403|404)$/.test(code)) return { state: "FAILED" as const, retryable: false };
-  if (/^(REEL_VOICE_TOO_LONG|REEL_VOICE_TOO_SHORT|REEL_VOICE_MISSING|REEL_DURATION_INVALID)/.test(code)) return { state: "FAILED" as const, retryable: false };
+  if (/^(REEL_VOICE_TOO_LONG|REEL_VOICE_TOO_SHORT|REEL_VOICE_MISSING|REEL_VOICE_PAUSE_TOO_LONG|REEL_DURATION_INVALID)/.test(code)) return { state: "FAILED" as const, retryable: false };
   if (/^(IDENTITY_|AVATAR_(TRAINING_VIDEO_MISSING|NOT_READY|PROVIDER_NOT_ENABLED|PROVIDER_PRICE_UNKNOWN|JOB_STEP_INVALID|RENDER_FAILED)|FACELESS_JOB_STEP_INVALID|HEYGEN_HTTP_4)/.test(code)) return { state: "FAILED" as const, retryable: false };
   if (/^(REEL_SCRIPT_REJECTED|REEL_TECHNICAL_QA_FAILED|REEL_SOURCE_NOT_ELIGIBLE|REEL_STORAGE_NOT_CONFIGURED|OPENAI_NOT_CONFIGURED|REEL_RENDER_INPUTS_MISSING|REEL_SCRIPT_MISSING|REEL_VIDEO_MISSING)/.test(code)) return { state: "FAILED" as const, retryable: false };
   return { state: "FAILED" as const, retryable: true };
@@ -155,6 +162,8 @@ export async function failRenderJob(sql: Sql, job: RenderJob, code: string, mess
 export async function finalizeRenderJob(sql: Sql, job: RenderJob, context: ReelContext, artifacts: ReelArtifacts) {
   const { script, video, cover, qa } = artifacts;
   if (!script || !video || !cover || qa?.technical !== "PASS") throw new Error("REEL_FINALIZE_INCOMPLETE");
+  if (!job.dry_run && (artifacts.voice?.model !== SARA_NARRATION_MODEL || artifacts.voice.voice !== SARA_NARRATION_VOICE))
+    throw new Error("REEL_SARA_REQUIRED");
   const videoAssetId = crypto.randomUUID();
   const coverAssetId = crypto.randomUUID();
   const variantId = crypto.randomUUID();
@@ -170,7 +179,7 @@ export async function finalizeRenderJob(sql: Sql, job: RenderJob, context: ReelC
     sql`select id from public.render_jobs where id=${job.id}::uuid and claim_token=${job.claim_token}::uuid and state='RUNNING' for update`,
     sql`insert into public.assets (id,profile_id,content_id,source,kind,name,storage_url,mime_type,tags,metadata,model,cost_eur,width,height,format,quality_status,identity_status,updated_at)
         select ${videoAssetId}::uuid,${job.profile_id}::uuid,${context.contentId}::uuid,'REEL_RENDER','VIDEO',${`reel-${job.id}.mp4`},${video.url},'video/mp4',${tags}::jsonb,
-                ${JSON.stringify({ render_job_id: job.id, probe: video.probe, render_ms: video.renderMs, storage_mode: storageMode, narration: artifacts.voice ? { model: artifacts.voice.model, voice: artifacts.voice.voice, seconds: artifacts.voice.seconds } : null })}::jsonb,
+                ${JSON.stringify({ render_job_id: job.id, probe: video.probe, audio_qa: { longest_narration_pause_seconds: video.narrationPauseSeconds, loudness: video.loudness }, render_ms: video.renderMs, storage_mode: storageMode, creative_direction: script.direction ?? context.source.direction, narration: artifacts.voice ? { model: artifacts.voice.model, voice: artifacts.voice.voice, seconds: artifacts.voice.seconds } : null })}::jsonb,
                 'ffmpeg-4.1-libx264',${costEur},${video.probe.width},${video.probe.height},'9:16','PASS',${identityStatus},now()
         where exists (select 1 from public.render_jobs where id=${job.id}::uuid and claim_token=${job.claim_token}::uuid and state='RUNNING')`,
     sql`insert into public.assets (id,profile_id,content_id,source,kind,name,storage_url,mime_type,tags,metadata,model,cost_eur,width,height,format,quality_status,identity_status,updated_at)
@@ -198,7 +207,7 @@ export async function listRenderJobs(sql: Sql, profileId: string) {
   return await sql`
     select job.id::text, job.state, job.step, job.steps_completed, job.steps_total, job.attempt_count, job.max_attempts,
            job.last_error_code, job.last_error_message, job.cost_usd::float8 as cost_usd, job.created_at, job.updated_at, job.completed_at,
-           job.source_variant_id::text, job.output_variant_id::text, coalesce((job.input->>'dryRun')::boolean,false) as dry_run, job.kind,
+           job.source_variant_id::text, job.output_variant_id::text, coalesce((job.input->>'dryRun')::boolean,false) as dry_run, job.kind, (job.input ? 'cinematic') as cinematic,
            asset.storage_url as video_url, cover.storage_url as cover_url,
            job.artifacts->'script'->>'title' as title, job.artifacts->'script'->>'hook' as hook,
            (job.artifacts->'video'->'probe'->>'durationSeconds')::float8 as duration_seconds,

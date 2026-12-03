@@ -41,12 +41,19 @@ const templateDirections: Record<CreativeTemplate, string> = {
   PROCESS_PROOF:
     "Rendi visibile un passaggio operativo concreto e pertinente, con un soggetto principale e un dettaglio che spieghi il processo. Evita la solita scrivania con laptop, quaderno e chiavi se non sono davvero necessari all'idea.",
   CAROUSEL_STEP:
-    "Questa è una singola slide di una sequenza: un solo passaggio visivo chiaro, continuità di palette e stile con le altre slide, niente collage o mini-punti elenco disegnati dall'AI.",
+    "Questa slide racconta un solo passaggio. Mantieni palette, materiali e luce della serie. Cambia scala, composizione o relazione fra gli elementi in base alla funzione della slide; evita la stessa inquadratura ripetuta e i collage.",
   STORY_HERO:
-    "Scena verticale immersiva e immediata con soggetto forte nel centro, attenzione alle aree sicure superiori/inferiori dell'interfaccia social. Visualizza una sola idea senza decorazioni superflue.",
+    "Crea una scena verticale che si legga al primo colpo: un'azione in corso, un dettaglio ravvicinato o una prospettiva che porti l'occhio verso il centro. Proteggi il soggetto e la CTA dai controlli social; le parti estreme dell'immagine devono poter essere coperte.",
   EDITORIAL_HERO:
-    "Hero editorial-fotografico, un soggetto memorabile che materializzi l'idea e una precisa relazione con il contesto. Usa prospettiva, luce e texture reali per creare un messaggio non intercambiabile tra attività.",
+    "Il soggetto fotografico deve far intuire la tesi prima di leggere il titolo. Usa un gesto, una traccia del processo o un contrasto osservabile. Scegli un punto di vista e una fonte di luce precisi, materiali credibili e uno sfondo con funzione narrativa.",
 };
+
+export function carouselSlideArtDirection(position: number, purpose: string) {
+  const role = position === 1
+    ? "Copertina: mostra un contrasto leggibile al primo colpo e fai intuire il tema dell'intera sequenza."
+    : "Sviluppo o chiusura: rendi visibile il passaggio descritto. Per un esempio avvicinati al dettaglio, per un confronto mostra una tensione fisica, per la chiusura mostra un gesto o un esito coerente con la CTA.";
+  return `Funzione della slide nella sequenza: ${purpose.slice(0, 160)}. ${role} Mantieni la stessa famiglia di luce e materiali, con una composizione distinta.`;
+}
 
 export function socialCreativeDirection(input: {
   profileName: string;
@@ -110,6 +117,9 @@ export function socialCopySkillPrompt(): string {
     "Il hook della caption deve avere senso da solo e creare interesse; deve completare il visual, non ripetere semplicemente il testo stampato sull'immagine.",
     "Per ogni variante POST o STORY, il campo visualBrief DEVE iniziare con Titolo in grafica: «testo...» (massimo 62 caratteri e 12 parole, frase naturale e autonoma). Dopo il titolo descrivi soggetto, scena, prospettiva e rapporto visivo con il messaggio. Il titolo non deve essere la caption né un paragrafo.",
     "Per post/carousel/story, genera copy con una sola CTA pertinente all'obiettivo, tono umano, niente riempitivi tipici AI, frasi tronche o struttura da brochure generica.",
+    "POST: mostra una scena o un contrasto che fa capire la tesi. Il titolo apre la domanda; la caption porta un esempio utile o indica cosa fare.",
+    "STORY: una sola idea, apertura immediata, titolo di massimo 7 parole e invito coerente. Se proponi un gesto interattivo, non disegnare pulsanti o sticker nel brief.",
+    "CAROUSEL: progetta prima il percorso completo. Dai a ogni slide un compito nuovo e un breve visualBrief con soggetto, distanza, luce e punto focale. Mantieni palette e materiali, alterna scala e composizione fra copertina, spiegazione, esempio e chiusura.",
     "Il visualBrief deve dire quale idea mostrare con soggetto, scena, prospettiva e relazione narrativa; vietato 'ambiente elegante/luminoso + scrivania/chiavi/laptop' come unico concept.",
     "Cambia struttura e lunghezza secondo Instagram, Facebook, LinkedIn e Google Business Profile; non copiare il medesimo testo su tutti i canali.",
     "Un contenuto che fallisce i controlli deve restare in revisione: l'AI non approva né pubblica.",

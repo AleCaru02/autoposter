@@ -10,17 +10,68 @@ import { breakPenalty, splitCaptionCues, wrapCaptionLines } from "../api/_lib/re
 import { loudnessQa, parseLoudnormJson } from "../api/_lib/reel/reel-probe.js";
 import { classifyRenderError, enqueueReelJob, RENDER_FUNCTION_MAX_DURATION_SECONDS, RENDER_LEASE_SECONDS, renderRetryBackoffSeconds } from "../api/_lib/reel/render-jobs.js";
 import { dispatchContinuation, MAX_CONTINUATION_HOPS, parseContinuationQuery, planContinuation } from "../api/_lib/reel/render-continuation.js";
+import { EventEmitter } from "node:events";
+import { synthesizeSaraNarration } from "../api/_lib/reel/sara-tts.js";
+import { synthesizeRealtimeNarration } from "../api/_lib/reel/openai-realtime-voice.js";
+
+const scriptExcerpt = "Guarda il dettaglio. È qui che cambia tutto.";
+async function realtimeFixture(transcript: string) {
+  const socket = Object.assign(new EventEmitter(), { send(payload: string) {
+    const event = JSON.parse(payload);
+    assert.equal(event.type, "response.create");
+    assert.equal(event.response.audio.output.voice, "marin");
+    assert.deepEqual(event.response.output_modalities, ["audio"]);
+    assert.equal(event.response.input[0].content[0].text, scriptExcerpt);
+  }, terminate() {} });
+  const spoken = synthesizeRealtimeNarration({ apiKey: "test-key", text: scriptExcerpt, connect: (url, options) => {
+    assert.match(url, /model=gpt-realtime-2\.1-mini$/);
+    assert.equal(options.followRedirects, false);
+    return socket;
+  } });
+  socket.emit("open");
+  socket.emit("message", JSON.stringify({ type: "response.output_audio.delta", delta: Buffer.alloc(48_000).toString("base64") }));
+  socket.emit("message", JSON.stringify({ type: "response.done", response: { status: "completed", id: "response-test", output: [{ content: [{ type: "output_audio", transcript }] }],
+    usage: { input_tokens: 100, output_tokens: 90, output_token_details: { audio_tokens: 80, text_tokens: 10 } } } }));
+  return spoken;
+}
+const realtime = await realtimeFixture(scriptExcerpt);
+assert.equal(Buffer.from(realtime.audio).toString("ascii", 0, 4), "RIFF");
+assert.equal(Buffer.from(realtime.audio).readUInt32LE(24), 24_000);
+assert.equal(realtime.matchedScript, true);
+assert.equal(realtime.usage.costUsd, 0.001684);
+assert.equal((await realtimeFixture("Guarda il dettaglio: qui cambia tutto, chiamaci subito.")).matchedScript, false);
+
+// Adapter uses the approved preset, accepts only the expected WAV and keeps the key off the CDN request.
+let saraCalls = 0;
+const saraWav = Buffer.from(realtime.audio);
+const sara = await synthesizeSaraNarration("test-key", scriptExcerpt, async (input, init) => {
+  saraCalls += 1;
+  if (saraCalls === 1) {
+    assert.equal(String(input), "https://fal.run/fal-ai/kokoro/italian");
+    assert.equal(new Headers(init?.headers).get("authorization"), "Key test-key");
+    assert.deepEqual(JSON.parse(String(init?.body)), { prompt: scriptExcerpt, voice: "if_sara", speed: 1 });
+    return Response.json({ audio: { url: "https://fal.media/files/sara.wav" } });
+  }
+  assert.equal(String(input), "https://fal.media/files/sara.wav");
+  assert.equal(new Headers(init?.headers).get("authorization"), null);
+  return new Response(new Uint8Array(saraWav));
+});
+assert.equal(sara.value.voice, "if_sara");
+assert.equal(sara.value.mimeType, "audio/wav");
+assert.equal(sara.usage[0].costUsd, Number((Array.from(scriptExcerpt).length * 0.00002).toFixed(5)));
+await assert.rejects(synthesizeSaraNarration("test-key", scriptExcerpt, async () =>
+  Response.json({ audio: { url: "https://fal.media.example/sara.wav" } })), /REEL_SARA_AUDIO_HOST_UNTRUSTED/);
 
 // ---------- 2. Duration policy ----------
-assert.deepEqual(resolveDurationPolicy({}), { minSeconds: 20, maxSeconds: 40, source: "DEFAULT" });
-assert.deepEqual(resolveDurationPolicy({ profile: { minSeconds: 15, maxSeconds: 30 } }), { minSeconds: 15, maxSeconds: 30, source: "PROFILE" });
+assert.deepEqual(resolveDurationPolicy({}), { minSeconds: 30, maxSeconds: 60, source: "DEFAULT" });
+assert.deepEqual(resolveDurationPolicy({ profile: { minSeconds: 15, maxSeconds: 30 } }), { minSeconds: 30, maxSeconds: 30, source: "PROFILE" });
 assert.deepEqual(resolveDurationPolicy({ content: { minSeconds: 30, maxSeconds: 60 }, profile: { minSeconds: 15, maxSeconds: 30 } }), { minSeconds: 30, maxSeconds: 60, source: "CONTENT" }, "content overrides profile");
-assert.equal(normalizeDurationPolicy({ minSeconds: 5, maxSeconds: 40 }, "CONTENT"), null, "below 10 s is refused");
+assert.equal(normalizeDurationPolicy({ minSeconds: 29, maxSeconds: 40 }, "CONTENT"), null, "below 30 s is refused");
 assert.equal(normalizeDurationPolicy({ minSeconds: 30, maxSeconds: 32 }, "CONTENT"), null, "span under 5 s is refused");
 assert.equal(normalizeDurationPolicy({ minSeconds: "20", maxSeconds: 40 }, "CONTENT"), null);
-const targets = scriptTargets({ minSeconds: 20, maxSeconds: 40 });
-assert.deepEqual(targets, { minWords: 39, maxWords: 74, minScenes: 3, maxScenes: 6 });
-assert.match(scriptLengthInstructions({ minSeconds: 20, maxSeconds: 40 }), /20-40 secondi.*tra 39 e 74 parole.*da 3 a 6 scene/s);
+const targets = scriptTargets({ minSeconds: 30, maxSeconds: 35 });
+assert.deepEqual(targets, { minWords: 78, maxWords: 103, minScenes: 3, maxScenes: 5 });
+assert.match(scriptLengthInstructions({ minSeconds: 30, maxSeconds: 35 }), /30-35 secondi.*tra 78 e 103 parole.*da 3 a 5 scene/s);
 
 // The first real Reel (14/11/2026): 104 words, 52.8 s. It must now be caught before any image.
 const realNarration = [
@@ -40,9 +91,19 @@ const source: ReelSource = {
 const brief = "Scrivania in legno chiaro con cartella blu aperta, luce naturale, atmosfera ordinata";
 const longScript: ReelScript = { title: "Checklist", hook: source.hook!, scenes: realNarration.map((voiceover) => ({ voiceover, visualBrief: brief })), cta: "Salva questo Reel", caption: "Checklist formule locative.", hashtags: [], coverText: "Checklist formule" };
 assert.equal(countWords(narrationText(longScript)), 104);
-assert.ok(validateReelScript(longScript, source).includes("REEL_SCRIPT_TOO_LONG"), "the 53 s script is rejected for 20-40 s");
-const shortScript: ReelScript = { ...longScript, scenes: [realNarration[0], realNarration[1], realNarration[2], realNarration[5]].map((voiceover) => ({ voiceover, visualBrief: brief })) };
+assert.ok(validateReelScript(longScript, source, { minSeconds: 30, maxSeconds: 35 }).includes("REEL_SCRIPT_TOO_LONG"), "the 53 s script is rejected for 30–35 s");
+assert.ok(!validateReelScript(longScript, source).includes("REEL_SCRIPT_TOO_LONG"), "the 53 s script fits the 30–60 s default");
+const shortScript: ReelScript = { ...longScript, scenes: [realNarration[0], realNarration[1], realNarration[2], realNarration[4], realNarration[5]].map((voiceover) => ({ voiceover, visualBrief: brief })) };
 assert.deepEqual(validateReelScript(shortScript, source), [], `fitted script is valid (${countWords(narrationText(shortScript))} words)`);
+const plannedSource: ReelSource = {
+  ...source,
+  direction: {
+    editorial: { objective: "Educare", pillar: "Confronto", angle: "Checklist", intent: "INFORM", cta: "" },
+    brand: { profileType: "PERSONAL_BRAND", palette: ["#184633"], accent: "#184633", fonts: [], visualStyle: null },
+  },
+};
+assert.ok(validateReelScript(shortScript, plannedSource).includes("REEL_SCRIPT_EDITORIAL_CTA"), "a Reel cannot add a CTA the plan omits");
+assert.deepEqual(validateReelScript({ ...shortScript, cta: "" }, plannedSource), []);
 
 // Voice fit: keep, speed up slightly, pad, or block.
 assert.deepEqual(planVoiceFit(30, { minSeconds: 20, maxSeconds: 40 }), { action: "OK", tailSeconds: 0.6 });
@@ -50,9 +111,19 @@ const speed = planVoiceFit(41.5, { minSeconds: 20, maxSeconds: 40 });
 assert.equal(speed.action, "SPEED_UP");
 assert.ok(speed.action === "SPEED_UP" && speed.tempo <= 1.12 && speed.expectedSeconds + speed.tailSeconds <= 40);
 assert.equal(planVoiceFit(52.8, { minSeconds: 20, maxSeconds: 40 }).action, "BLOCK", "the real 52.8 s narration cannot be saved by a speed-up");
-const padded = planVoiceFit(18, { minSeconds: 20, maxSeconds: 40 });
-assert.ok(padded.action === "OK" && 18 + padded.tailSeconds >= 20, "a slightly short narration gets a longer final hold");
+const padded = planVoiceFit(19.2, { minSeconds: 20, maxSeconds: 40 });
+assert.deepEqual(padded, { action: "OK", tailSeconds: 0.8 });
+const filled = planVoiceFit(18.9, { minSeconds: 20, maxSeconds: 40 });
+assert.ok(filled.action === "SLOW_DOWN" && filled.expectedSeconds + filled.tailSeconds >= 20 && filled.tailSeconds <= 1);
+assert.equal(planVoiceFit(17.8, { minSeconds: 20, maxSeconds: 40 }).action, "BLOCK");
 assert.equal(planVoiceFit(12, { minSeconds: 20, maxSeconds: 40 }).action, "BLOCK");
+const fixedPolicy = { minSeconds: 25, maxSeconds: 30 };
+assert.deepEqual(planVoiceFit(29, fixedPolicy, 30), { action: "OK", tailSeconds: 1 });
+assert.equal(planVoiceFit(25.5, fixedPolicy, 30).action, "BLOCK");
+const slowed = planVoiceFit(28.1, fixedPolicy, 30);
+assert.equal(slowed.action, "SLOW_DOWN", "a small tempo correction fills the narration without a long silent tail");
+if ("tempo" in slowed) assert.ok(slowed.tempo >= 0.92 && slowed.tempo < 1);
+assert.equal(planVoiceFit(23, fixedPolicy, 30).action, "BLOCK", "don't pad a substantially short reading");
 
 // ---------- 4. Captions ----------
 const cues = splitCaptionCues(realNarration.join(" "));
@@ -118,7 +189,7 @@ try {
     metered: async (input) => { const result = await input.run(); return { value: result.value, costUsd: result.usage.reduce((sum, event) => sum + (event.costUsd ?? 0), 0) }; },
     generateScript: async (_source, options) => {
       const value = structuredClone(scripts[Math.min(calls.script, scripts.length - 1)]);
-      if (calls.script > 0) assert.match(options.feedback ?? "", /104 parole.*39-74 parole/s, "the corrective request states the measured and the allowed length");
+      if (calls.script > 0) assert.match(options.feedback ?? "", /104 parole.*78-103 parole/s, "the corrective request states the measured and the allowed length");
       calls.script += 1;
       return { value, usage: [{ operation: "REEL_SCRIPT", model: "fake", inputTokens: 1, outputTokens: 1, costUsd: 0.011 }] };
     },
@@ -129,7 +200,7 @@ try {
     saveStep: async (_job, patch) => { calls.saved += 1; calls.cost += patch.costDeltaUsd; },
     finalize: async () => { throw new Error("not reached"); },
   });
-  const newJob = (id: string): RenderJob => ({ id, profile_id: "22222222-2222-4222-8222-222222222222", source_variant_id: null, step: "SCRIPT", steps_completed: 0, steps_total: 5, attempt_count: 1, max_attempts: 3, claim_token: "44444444-4444-4444-8444-444444444444", artifacts: {}, cost_usd: 0, dry_run: false, duration: { minSeconds: 20, maxSeconds: 40, source: "DEFAULT" } });
+  const newJob = (id: string): RenderJob => ({ id, profile_id: "22222222-2222-4222-8222-222222222222", source_variant_id: null, step: "SCRIPT", steps_completed: 0, steps_total: 5, attempt_count: 1, max_attempts: 3, claim_token: "44444444-4444-4444-8444-444444444444", artifacts: {}, cost_usd: 0, dry_run: false, duration: { minSeconds: 30, maxSeconds: 35, source: "CONTENT" } });
   const stopBeforeVisuals = { deadlineAt: 1_000_000, reserveMs: { VISUALS: 10_000_000 } };
 
   // Too long → one corrective rewrite → fitted script → voice measured and fitted → stops before images.
@@ -156,12 +227,29 @@ try {
   {
     const calls = { script: 0, tts: 0, images: 0, saved: 0, cost: 0 };
     const job = newJob("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
-    await advanceRenderJob(job, makeDeps([shortScript], 41.5, calls), stopBeforeVisuals);
+    await advanceRenderJob(job, makeDeps([shortScript], 36.5, calls), stopBeforeVisuals);
     const voice = job.artifacts.voice!;
     assert.ok(voice.tempo! > 1 && voice.tempo! <= 1.12, `tempo ${voice.tempo}`);
-    assert.ok(voice.seconds + voice.tailSeconds! <= 40.05, `fitted ${voice.seconds}s + ${voice.tailSeconds}s`);
-    assert.ok(Math.abs(voice.rawSeconds! - 41.5) < 0.2);
+    assert.ok(voice.seconds + voice.tailSeconds! <= 35.05, `fitted ${voice.seconds}s + ${voice.tailSeconds}s`);
+    assert.ok(Math.abs(voice.rawSeconds! - 36.5) < 0.2);
     assert.equal(calls.images, 0);
+  }
+  // Measure the actual narration before paying the video provider.
+  {
+    const calls = { script: 0, tts: 0, images: 0, saved: 0, cost: 0 };
+    const job = newJob("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
+    const path = join(dir, "long-pause.mp3");
+    assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+      "sine=frequency=220:duration=32", "-af", "volume=0:enable='between(t,8,9.5)'", path], { timeoutMs: 30_000 })).code, 0);
+    const deps = makeDeps([shortScript], 32, calls);
+    deps.synthesize = async () => ({
+      value: { audio: readFileSync(path), model: "fixture", voice: "fixture" },
+      usage: [{ operation: "REEL_TTS", model: "fixture", inputTokens: null, outputTokens: null, costUsd: 0.013 }],
+    });
+    await assert.rejects(advanceRenderJob(job, deps, stopBeforeVisuals),
+      (error: unknown) => error instanceof ReelPipelineError && error.code === "REEL_VOICE_PAUSE_TOO_LONG" && !error.retryable);
+    assert.equal(calls.images, 0);
+    assert.equal(job.artifacts.voice?.blocked?.code, "REEL_VOICE_PAUSE_TOO_LONG");
   }
   // Narration far too long → blocked before images, TTS cost recorded.
   {

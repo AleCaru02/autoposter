@@ -29,7 +29,7 @@ import { instagramWebsitePilotBrief, instagramWebsitePilotEnabled, instagramWebs
 import { autopilotQualityBrief, chooseNarrativeIntent, CONTENT_REJECTION_REASON } from "./autopilot-spend-guards.js";
 import { imageStorageUrl } from "./image-storage.js";
 import { visualHeadlineForBrief, assertAutopilotGraphicBrief } from "./visual-headline.js";
-import { editorialPlacementForContent } from "./social-creative-direction.js";
+import { carouselSlideArtDirection, editorialPlacementForContent } from "./social-creative-direction.js";
 
 export type ApprovalMode = "MANUAL_REVIEW" | "AUTOMATIC";
 export type AutopilotEnv = { DATABASE_URL?: string; OPENAI_API_KEY?: string; OPENAI_TEXT_MONTHLY_BUDGET_USD?: string; OPENAI_IMAGE_MONTHLY_LIMIT?: string; HF_CREDENTIALS?: string; AUTOPILOT_RETEST_PROFILE_ID?: string; AUTOPILOT_RETEST_CUTOFF_UTC?: string; GBP_DAILY_PROFILE_ID?: string };
@@ -540,6 +540,7 @@ async function createPlannedContent(input:{sql:Sql;env:Required<Pick<AutopilotEn
           brandFonts:brandVisual.fonts,brandVisualStyle:brandVisual.visualStyle,
           provider:"INSTAGRAM",format:"CAROUSEL",visualBrief:slide.visualBrief,
           caption:[slide.headline,slide.body].filter(Boolean).join(" — "),typography,
+          additionalDirection:carouselSlideArtDirection(slide.position,slide.purpose),
         });
         await imageMeter.persistTechnicalEvents(profile.id,slideUsageId,technicalEventsFromImageResult(image,{source:"AUTOPILOT",provider,format,slide_position:slide.position,variant_id:variantId}));
         const size=/^([0-9]+)x([0-9]+)$/.exec(String(image.size));

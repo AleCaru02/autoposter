@@ -34,8 +34,14 @@ export function dryRunScript(source: ReelSource, policy: Pick<ReelDurationPolicy
   let total = 0;
   for (const sentence of sentences(`${source.hook ?? ""}. ${source.caption ?? ""}`)) {
     const count = countWords(sentence);
-    if (total + count > targets.maxWords || picked.length >= targets.maxScenes) break;
-    picked.push(sentence);
+    if (total + count > targets.maxWords) break;
+    if (picked.length < targets.maxScenes) picked.push(sentence);
+    else {
+      const last = picked.length - 1;
+      const combined = picked[last] + " " + sentence;
+      if (combined.length > 260) break;
+      picked[last] = combined;
+    }
     total += count;
     if (total >= targets.minWords && picked.length >= targets.minScenes) break;
   }
@@ -84,7 +90,7 @@ export function createDryRunReelRuntime(env: { DATABASE_URL?: string; BLOB_READ_
     },
     async synthesize(text, _tone, policy) {
       // Tone whose length follows the narration, kept inside the policy like a well-sized script.
-      const seconds = Math.min(Math.max(countWords(text) / ITALIAN_WORDS_PER_SECOND, policy.minSeconds + 0.5), policy.maxSeconds - 1.5);
+      const seconds = Math.min(Math.max(countWords(text) / ITALIAN_WORDS_PER_SECOND, policy.minSeconds - 0.6), policy.maxSeconds - 0.6);
       const audio = await ffmpegToBytes(["-f", "lavfi", "-i", `sine=frequency=220:duration=${seconds.toFixed(2)}`, "-ac", "1", "-c:a", "libmp3lame", "-b:a", "64k"], "voice.mp3");
       return { value: { audio, model: "dry-run-tone", voice: "none" }, usage: [{ operation: "REEL_TTS_DRY_RUN", model: "dry-run-tone", inputTokens: null, outputTokens: null, costUsd: 0 }] };
     },

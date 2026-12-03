@@ -2,7 +2,7 @@
  * Free OpenAI checks for the Reel pipeline: model metadata only (GET /v1/models/{id}),
  * never a generation. Used to explain 401/403/404 before any paid step is attempted.
  */
-export const REEL_PIPELINE_MODELS = ["gpt-5.6-terra", "gpt-image-2.5-sunburst", "gpt-4o-mini-tts"] as const;
+export const REEL_PIPELINE_MODELS = ["gpt-5.6-terra", "gpt-image-2.5-sunburst"] as const;
 
 /** Extracts OpenAI's error code/type from a failed response without echoing request data. */
 export async function openAiErrorDetail(response: Response) {
@@ -16,9 +16,9 @@ export async function openAiErrorDetail(response: Response) {
   }
 }
 
-export async function checkOpenAiModelAccess(apiKey: string, fetcher: typeof fetch = fetch) {
+export async function checkOpenAiModelAccess(apiKey: string, voiceModel: string, fetcher: typeof fetch = fetch) {
   const results: Record<string, { status: number; detail: string | null }> = {};
-  for (const model of REEL_PIPELINE_MODELS) {
+  for (const model of [...REEL_PIPELINE_MODELS, voiceModel]) {
     const response = await fetcher(`https://api.openai.com/v1/models/${encodeURIComponent(model)}`, { headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(15_000) });
     results[model] = { status: response.status, detail: response.ok ? null : await openAiErrorDetail(response) };
   }

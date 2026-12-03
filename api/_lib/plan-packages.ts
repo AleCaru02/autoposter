@@ -47,6 +47,8 @@ const enabledPersonalOperatorCapabilities: Partial<Record<CapabilityKey, Omit<Pa
   "ai.reel.script": { limitType: "COUNT_PER_MONTH", limitValue: 200, periodType: "MONTH", providerAttemptReserveUsd: 0.08 },
   "ai.voice.tts": { limitType: "COUNT_PER_MONTH", limitValue: 200, periodType: "MONTH", providerAttemptReserveUsd: 0.05 },
   "video.reel.render": { limitType: "COUNT_PER_MONTH", limitValue: 150, periodType: "MONTH", providerAttemptReserveUsd: 0.01 },
+  "video.reel.budget.script": { limitType: "COUNT_PER_MONTH", limitValue: 30, periodType: "MONTH", providerAttemptReserveUsd: 0.08 },
+  "video.reel.clip.generate": { limitType: "COUNT_PER_MONTH", limitValue: 180, periodType: "MONTH", providerAttemptReserveUsd: 0.16 },
   "avatar.identity.setup": { limitType: "COUNT_PER_MONTH", limitValue: 4, periodType: "MONTH", providerAttemptReserveUsd: 0.01 },
   "video.avatar.render": { limitType: "COUNT_PER_MONTH", limitValue: 60, periodType: "MONTH", providerAttemptReserveUsd: 3.50 },
   "visual.higgsfield.api": { limitType: "COUNT_PER_MONTH", limitValue: 200, periodType: "MONTH", providerAttemptReserveUsd: 0.25 },

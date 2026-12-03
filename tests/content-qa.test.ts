@@ -94,7 +94,7 @@ assert.match(vercelImage,/normalizeBrandVisualIdentity/);
 assert.match(vercelImage,/generation_prompt/);
 assert.match(vercelImage,/brand_palette/);
 assert.match(vercelImage,/forceNewImage/);
-assert.match(vercelImage,/forceNewImage \? null : await findReusableAsset/);
+assert.match(vercelImage,/forceNewImage \|\| savedSlide \? null : await findReusableAsset/);
 assert.match(page,/forceNewImage: Boolean\(variant\.image_asset_id\)/);
 assert.match(page,/forceNewImage: Boolean\(slide\.asset_id\)/);
 assert.match(page,/generateCarouselSlideImage/);

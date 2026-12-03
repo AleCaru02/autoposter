@@ -1,11 +1,15 @@
 import { neon } from "@neondatabase/serverless";
 import { ActivityBudgetEngine } from "../activity-budget.js";
 import { runContentQa } from "../content-qa.js";
+import { EntitlementUsageService } from "../entitlement-usage.js";
+import { authorizeCinematicQuote, cinematicConfig, WAVESPEED_VOICE_POLICY } from "./reel-cinematic.js";
+import { WAVESPEED_SHOT_COUNT } from "./wavespeed-video.js";
+import { saraNarrationConfigured } from "./sara-tts.js";
 import { enqueueReelJob } from "./render-jobs.js";
 
 type Sql = ReturnType<typeof neon>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f-]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-export type AutoReelEnv = {
+export type AutoReelEnv = Record<string, string | undefined> & {
   DATABASE_URL?: string; OPENAI_API_KEY?: string;
   SOCIAL_PILOT_PROFILE_ID?: string; AUTO_REEL_PILOT_ENABLED?: string;
 };
@@ -22,6 +26,9 @@ export function autoReelPilotAllowed(env: AutoReelEnv) {
  */
 export async function enqueueAutoReelPilot(env: AutoReelEnv, sqlOverride?: Sql) {
   if (!autoReelPilotAllowed(env)) return { queued: false, reason: "AUTO_REEL_PILOT_DISABLED" };
+  const config = cinematicConfig(env);
+  if (!saraNarrationConfigured(env) || !config || !("provider" in config) || config.provider !== "WAVESPEED")
+    return { queued: false, reason: "AUTO_REEL_CREATIVE_PROVIDER_NOT_READY" };
   const profileId = env.SOCIAL_PILOT_PROFILE_ID!;
   const sql = sqlOverride ?? neon(env.DATABASE_URL!);
   const [existing, eligible] = await Promise.all([
@@ -44,9 +51,16 @@ export async function enqueueAutoReelPilot(env: AutoReelEnv, sqlOverride?: Sql) 
   if (budget.remainingEur < 3 || budget.otherAiRemainingEur < 3 || budget.forecastRisksHardCap) {
     return { queued: false, reason: "AUTO_REEL_BUDGET_NOT_READY" };
   }
+  const entitlement = new EntitlementUsageService(env.DATABASE_URL!);
+  const [video, script] = await Promise.all([
+    entitlement.canUseCapability(profileId, "video.reel.clip.generate", WAVESPEED_SHOT_COUNT),
+    entitlement.canUseCapability(profileId, "video.reel.budget.script"),
+  ]);
+  if (!video.allowed || !script.allowed) return { queued: false, reason: "AUTO_REEL_CAPABILITY_UNAVAILABLE" };
+  const cinematic = authorizeCinematicQuote(config, WAVESPEED_VOICE_POLICY, config.maxUsd);
   const result = await enqueueReelJob(sql, {
     profileId, sourceVariantId: eligible[0].id, requestId: crypto.randomUUID(),
-    requestedBy: null, dryRun: false, kind: "REEL_FACELESS",
+    requestedBy: null, dryRun: false, kind: "REEL_FACELESS", duration: WAVESPEED_VOICE_POLICY, cinematic,
   });
   return { queued: true, jobId: result.id, created: result.created };
 }

@@ -16,7 +16,7 @@ const source: ReelSource = {
   profileName: "Il Tuo Property Manager", industry: "Property management e affitti brevi", tone: null,
   topic: "Checklist per preparare il confronto tra affitto breve, medio termine e 4+4 a Milano",
   hook: "Prima di scegliere la formula locativa, apri una cartella. Non un portale.",
-  caption: "Prima di confrontare affitto breve, medio termine e 4+4, metti in ordine i documenti dell'immobile. Raccogli planimetria, spese condominiali e vincoli del regolamento. Segna le date in cui vuoi poter usare la casa. Solo dopo ha senso confrontare le formule. Se vuoi, ti aiutiamo con una valutazione gratuita.",
+  caption: "Prima di confrontare affitto breve, medio termine e 4+4, metti in ordine i documenti dell'immobile. Raccogli planimetria, spese condominiali e vincoli del regolamento. Segna le date in cui vuoi poter usare la casa. Solo dopo ha senso confrontare le formule. Metti le carte sul tavolo e passa in rassegna ogni impegno prima di scegliere. Se vuoi, ti aiutiamo con una valutazione gratuita.",
   cta: "Richiedi una valutazione gratuita", visualBrief: null,
 };
 const script = dryRunScript(source);

@@ -6,32 +6,70 @@ import { normalizeBrandVisualIdentity } from "../brand-visual-identity.js";
 import { loadEditorialProfile, loadProfileBrandContext } from "../personal-brand-sources.js";
 import { CapabilityMeter } from "./capability-meter.js";
 import { generateReelScript } from "./reel-script.js";
-import { synthesizeNarration } from "./openai-tts.js";
+import { synthesizeSaraNarration } from "./sara-tts.js";
 import { fetchArtifact, storeReelArtifact } from "./reel-storage.js";
 import { finalizeRenderJob, saveRenderStep } from "./render-jobs.js";
 import { ReelPipelineError, type Metered, type ReelContext, type ReelDeps, type RenderJob } from "./reel-pipeline.js";
+import { cinematicConfig } from "./reel-cinematic.js";
+import { pollHiggsfieldReel, submitHiggsfieldReel } from "../reel-video-provider.js";
+import { pollWavespeedShot, submitWavespeedShot } from "./wavespeed-video.js";
 
-export type ReelRuntimeEnv = { DATABASE_URL?: string; OPENAI_API_KEY?: string; BLOB_READ_WRITE_TOKEN?: string };
+export type ReelRuntimeEnv = Record<string, string | undefined>;
+
+async function downloadCinematicClip(rawUrl: string, hosts: string[]) {
+  const url = new URL(rawUrl);
+  if (url.protocol !== "https:" || url.port || url.username || url.password || !hosts.includes(url.hostname))
+    throw new ReelPipelineError("REEL_CINEMATIC_MEDIA_HOST_UNTRUSTED", false);
+  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(35_000) })
+    .catch(() => { throw new ReelPipelineError("REEL_CINEMATIC_DOWNLOAD_FAILED", true); });
+  if (!response.ok || !response.body) throw new ReelPipelineError("REEL_CINEMATIC_DOWNLOAD_FAILED", response.status === 429 || response.status >= 500);
+  const maxBytes = 32_000_000;
+  const mimeType = response.headers.get("content-type")?.split(";", 1)[0].trim();
+  if ((mimeType && !["video/mp4", "application/octet-stream"].includes(mimeType)) || Number(response.headers.get("content-length")) > maxBytes) {
+    await response.body.cancel().catch(() => undefined);
+    throw new ReelPipelineError("REEL_CINEMATIC_CLIP_INVALID", false);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) throw new ReelPipelineError("REEL_CINEMATIC_CLIP_INVALID", false);
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  const data = Buffer.concat(chunks, bytes);
+  if (data.length < 12 || data.toString("ascii", 4, 8) !== "ftyp") throw new ReelPipelineError("REEL_CINEMATIC_CLIP_INVALID", false);
+  return data;
+}
 
 function base64ToBytes(value: string) {
   return new Uint8Array(Buffer.from(value, "base64"));
 }
 
 /** Loads the source content and brand context for a job (shared by the real and dry-run runtimes). */
-export async function loadReelContext(sql: ReturnType<typeof neon>, job: RenderJob): Promise<ReelContext> {
+export async function loadReelContext(sql: ReturnType<typeof neon>, job: Pick<RenderJob, "profile_id" | "source_variant_id">): Promise<ReelContext> {
   if (!job.source_variant_id) throw new ReelPipelineError("REEL_SOURCE_NOT_ELIGIBLE", false);
   const rows = await sql`
     select variant.content_id::text as content_id, variant.provider, variant.hook, variant.caption, variant.cta, variant.visual_brief,
-           item.topic, item.objective
+           item.topic, item.objective, item.pillar, item.title, item.editorial_cta,
+           item.decision_record->>'intent' as editorial_intent
     from public.content_variants variant
     join public.content_items item on item.id=variant.content_id and item.profile_id=variant.profile_id
     where variant.id=${job.source_variant_id}::uuid and variant.profile_id=${job.profile_id}::uuid
-    limit 1` as unknown as Array<{ content_id: string; provider: string; hook: string | null; caption: string | null; cta: string | null; visual_brief: string | null; topic: string; objective: string | null }>;
+    limit 1` as unknown as Array<{ content_id: string; provider: string; hook: string | null; caption: string | null; cta: string | null; visual_brief: string | null; topic: string; objective: string | null; pillar: string | null; title: string | null; editorial_cta: string | null; editorial_intent: string | null }>;
   const row = rows[0];
   if (!row) throw new ReelPipelineError("REEL_SOURCE_NOT_ELIGIBLE", false);
   const profile = await loadEditorialProfile(sql, job.profile_id, null);
   const brand = await loadProfileBrandContext(sql, profile);
-  const visual = normalizeBrandVisualIdentity(brand.visualIdentity);
+  const visual = normalizeBrandVisualIdentity(brand.visualIdentity, profile.industry);
+  const plannedCta = row.editorial_cta?.trim();
+  const editorialCta = plannedCta?.toUpperCase() === "NONE" ? "" : plannedCta || row.cta?.trim() || "";
   return {
     contentId: row.content_id,
     provider: row.provider === "FACEBOOK" ? "FACEBOOK" : "INSTAGRAM",
@@ -46,6 +84,16 @@ export async function loadReelContext(sql: ReturnType<typeof neon>, job: RenderJ
       cta: row.cta,
       visualBrief: row.visual_brief,
       confirmedFacts: [brand.brand.description, brand.brand.userContext, brand.brand.location, brand.brand.serviceArea].filter((value): value is string => Boolean(value)),
+      direction: {
+        editorial: { objective: row.objective, pillar: row.pillar, angle: row.title, intent: row.editorial_intent, cta: editorialCta },
+        brand: {
+          profileType: profile.profile_type,
+          palette: visual.colors,
+          accent: visual.colors[0] ?? visual.activeSocialPalette.primary,
+          fonts: visual.fonts,
+          visualStyle: visual.visualStyle,
+        },
+      },
     },
   };
 }
@@ -58,6 +106,8 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
   const sql = neon(env.DATABASE_URL);
   const budget = new ActivityBudgetEngine(env.DATABASE_URL);
   const apiKey = env.OPENAI_API_KEY;
+  const kling = cinematicConfig(env, "KLING");
+  const wavespeed = cinematicConfig(env, "WAVESPEED");
   let profileCache: { id: string; profile: Awaited<ReturnType<typeof loadEditorialProfile>>; brand: Awaited<ReturnType<typeof loadProfileBrandContext>> } | null = null;
 
   async function profileContext(profileId: string) {
@@ -78,13 +128,13 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
     if (reservation.status === "IN_PROGRESS") throw new ReelPipelineError("REEL_STEP_IN_PROGRESS", true);
     if (reservation.status === "RELEASED") throw new ReelPipelineError(reservation.failureCode, false);
     const eventId = reservation.eventId;
-    const preflight = await budget.preflight({ profileId: job.profile_id, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: input.estimatedUsd, costBucket: "OTHER_AI" });
+    const preflight = await budget.preflight({ profileId: job.profile_id, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: input.estimatedUsd, costBucket: input.costBucket ?? "OTHER_AI" });
     if (!preflight.allowed) {
       await meter.release(eventId, preflight.reason ?? "AI_BUDGET_HARD_STOP");
       throw new ReelPipelineError(preflight.reason ?? "AI_BUDGET_HARD_STOP", false);
     }
     try {
-      await meter.markProviderStarted(eventId);
+      await meter.markProviderStarted(eventId, input.costBucket === "HIGGSFIELD" || input.capability === "video.reel.clip.generate" ? input.estimatedUsd : undefined);
     } catch (error) {
       await meter.release(eventId, error instanceof Error ? error.message : "PROVIDER_COST_BUDGET_REACHED");
       throw new ReelPipelineError("PROVIDER_COST_BUDGET_REACHED", false);
@@ -115,7 +165,7 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
     },
     metered,
     async generateScript(source, options) {
-      const result = await generateReelScript({ apiKey, source, policy: options.policy, feedback: options.feedback });
+      const result = await generateReelScript({ apiKey, source, ...options });
       return { value: result.script, usage: [{ operation: "REEL_SCRIPT", model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: result.costUsd, metadata: { response_id: result.responseId } }] };
     },
     async generateSceneImage({ job, context, index, visualBrief, voiceover }) {
@@ -136,6 +186,7 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
       }
       const { profile, brand } = await profileContext(job.profile_id);
       const visual = normalizeBrandVisualIdentity(brand.visualIdentity);
+      const direction = (job.artifacts.script?.direction ?? context.source.direction)?.brand;
       try {
         await imageMeter.markProviderStarted(eventId);
       } catch (error) {
@@ -148,10 +199,13 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
           env: { OPENAI_API_KEY: apiKey }, budget: preflight, importance: "STANDARD",
           profileName: profile.name, profileType: profile.profile_type === "PERSONAL_BRAND" ? "PERSONAL_BRAND" : "BUSINESS",
           industry: profile.industry, tone: brand.brand.tone,
-          brandColors: [visual.activeSocialPalette.primary, visual.activeSocialPalette.secondary, visual.activeSocialPalette.accent, visual.activeSocialPalette.neutral],
-          brandFonts: visual.fonts, brandVisualStyle: visual.visualStyle,
+          brandColors: direction?.palette.length ? direction.palette : [
+            direction?.accent ?? visual.activeSocialPalette.primary,
+            visual.activeSocialPalette.secondary, visual.activeSocialPalette.accent, visual.activeSocialPalette.neutral,
+          ],
+          brandFonts: direction?.fonts ?? visual.fonts, brandVisualStyle: direction?.visualStyle ?? visual.visualStyle,
           provider: context.provider, format: "STORY", visualBrief, caption: voiceover,
-          additionalDirection: "Fotogramma di un Reel verticale 9:16: nessun testo nell'immagine, soggetto al centro, lascia libera la fascia centrale-bassa per i sottotitoli.",
+          additionalDirection: "Fotogramma di un Reel verticale 9:16. Nessun testo nell'immagine. Lascia libera la fascia centrale-bassa per i sottotitoli. Mostra correttamente anatomia, vestiti, impugnatura e orientamento degli oggetti a contatto.",
           typography: null,
         });
       } catch (error) {
@@ -166,9 +220,42 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
       const costUsd = image.technicalEvents.reduce((sum, event) => sum + (event.costUsd ?? 0), 0) || 0.25;
       return { stored, costUsd };
     },
-    async synthesize(text, tone) {
-      const spoken = await synthesizeNarration({ apiKey, text, tone });
-      return { value: { audio: spoken.audio, model: spoken.model, voice: spoken.voice }, usage: [{ operation: "REEL_TTS", model: spoken.model, inputTokens: null, outputTokens: null, costUsd: null, metadata: { voice: spoken.voice, characters: text.length, request_id: spoken.requestId } }] };
+    cinematic: kling || wavespeed ? {
+      async submit({ index, prompt, seconds, quote, quotedCostUsd }) {
+        const config = quote.provider === "WAVESPEED" ? wavespeed : kling;
+        if (!config || config.rateUsd > quote.rateUsd || quote.capUsd > config.maxUsd + 1e-9)
+          throw new ReelPipelineError("REEL_CINEMATIC_QUOTE_CHANGED", false);
+        if (quote.provider === "WAVESPEED") return submitWavespeedShot(env.WAVESPEED_API_KEY!, index, prompt);
+        const job = await submitHiggsfieldReel({ env, clip: {
+          prompt, durationSeconds: seconds, resolution: "1080p", quotedCostUsd, authorizedMaxCostUsd: quote.capUsd,
+        } });
+        return job.requestId;
+      },
+      async collect(job, index, requestId) {
+        const useWaveSpeed = job.cinematic?.provider === "WAVESPEED";
+        const config = useWaveSpeed ? wavespeed : kling;
+        if (!config) throw new ReelPipelineError("REEL_CINEMATIC_NOT_CONFIGURED", false);
+        let url: string | null;
+        if (useWaveSpeed) {
+          url = await pollWavespeedShot(env.WAVESPEED_API_KEY!, requestId);
+        } else {
+          const result = await pollHiggsfieldReel({ env, requestId });
+          if (result.status === "queued" || result.status === "in_progress") return null;
+          if (result.status !== "completed" || !result.videoUrl) throw new ReelPipelineError("REEL_CINEMATIC_PROVIDER_FAILED", false);
+          url = result.videoUrl;
+        }
+        if (!url) return null;
+        const bytes = await downloadCinematicClip(url, config.hosts);
+        return storeReelArtifact({ profileId: job.profile_id, jobId: job.id, name: `scene-${index}.mp4`, body: bytes, contentType: "video/mp4", token: env.BLOB_READ_WRITE_TOKEN });
+      },
+    } : undefined,
+    async synthesize(text) {
+      try {
+        return await synthesizeSaraNarration(env.FAL_KEY ?? "", text);
+      } catch (error) {
+        const code = error instanceof Error && /^REEL_SARA_[A-Z0-9_]+$/.test(error.message) ? error.message : "REEL_SARA_REQUEST_FAILED";
+        throw new ReelPipelineError(code, false);
+      }
     },
     store: (job, name, body, contentType) => storeReelArtifact({ profileId: job.profile_id, jobId: job.id, name, body, contentType, token: env.BLOB_READ_WRITE_TOKEN }),
     fetchArtifact: (url) => fetchArtifact(url),

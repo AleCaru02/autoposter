@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { synthesizeNarration } from "../api/_lib/reel/openai-tts.js";
+import { REALTIME_NARRATION_MODEL, reelUsesRealtimeVoice, synthesizeRealtimeNarration } from "../api/_lib/reel/openai-realtime-voice.js";
 
 const script = "Test isolato della voce italiana, senza chiamate al provider.";
 const fetchFailure = (code: string) => new TypeError("fetch failed", { cause: Object.assign(new Error("network fixture"), { code }) });
@@ -32,5 +34,33 @@ assert.equal(uncertain.calls(), 1, "a possibly delivered request must never be r
 const limited = fixture([Response.json({ error: { code: "rate_limit_exceeded" } }, { status: 429 })]);
 await assert.rejects(() => synthesizeNarration({ apiKey: "test-key", text: script, fetcher: limited.fetcher }), /OPENAI_TTS_HTTP_429/);
 assert.equal(limited.calls(), 1);
+
+assert.equal(reelUsesRealtimeVoice(undefined), true);
+assert.equal(reelUsesRealtimeVoice("speech"), false);
+async function realtimeFixture(transcript: string) {
+  const socket = Object.assign(new EventEmitter(), {
+    terminate() {},
+    send(payload: string) {
+      const request = JSON.parse(payload);
+      assert.equal(request.response.input[0].content[0].text, script);
+      assert.deepEqual(request.response.output_modalities, ["audio"]);
+      queueMicrotask(() => {
+        socket.emit("message", JSON.stringify({ type: "response.output_audio.delta", delta: Buffer.alloc(48_000).toString("base64") }));
+        socket.emit("message", JSON.stringify({ type: "response.done", response: {
+          status: "completed", output: [{ content: [{ type: "output_audio", transcript }] }],
+          usage: { input_tokens: 110, output_tokens: 95, output_token_details: { audio_tokens: 90, text_tokens: 5 } },
+        } }));
+      });
+    },
+  });
+  const result = synthesizeRealtimeNarration({ apiKey: "test-key", text: script, connect: (url) => {
+    assert.equal(new URL(url).searchParams.get("model"), REALTIME_NARRATION_MODEL);
+    return socket;
+  } });
+  socket.emit("open");
+  return result;
+}
+assert.equal((await realtimeFixture(script)).matchedScript, true);
+assert.equal((await realtimeFixture("Testo diverso dal copione.")).matchedScript, false);
 
 console.log("Reel voice transport: PASS (one safe connection retry, no ambiguous retry)");

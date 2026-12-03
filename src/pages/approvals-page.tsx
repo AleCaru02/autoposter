@@ -108,6 +108,8 @@ export function ApprovalsPage() {
   const [masterDecisions, setMasterDecisions] = useState<Record<string, StoredMasterDecision>>({});
   const [drafts, setDrafts] = useState<Record<string, DraftFields>>({});
   const [saveStatus, setSaveStatus] = useState<Record<string, DraftSaveStatus>>({});
+  const [reelPlayed, setReelPlayed] = useState<Record<string, boolean>>({});
+  const [reelChecks, setReelChecks] = useState<Record<string, { visual?: boolean; voice?: boolean; editorial?: boolean }>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
@@ -271,6 +273,17 @@ export function ApprovalsPage() {
       setError("Il contenuto non può essere approvato finché il Content QA non è PASS.");
       return;
     }
+    let reelReview: { videoAssetId: string; qaFingerprint: string; checks: { visual: true; voice: true; editorial: true } } | undefined;
+    if (variant.format === "REEL" && approvalStatus === "APPROVED") {
+      const { video_asset_id: videoAssetId, qa_fingerprint: qaFingerprint } = variant;
+      const key = `${variant.id}:${videoAssetId}:${qaFingerprint}`;
+      const checks = reelChecks[key];
+      if (!videoAssetId || !qaFingerprint || !reelPlayed[key] || !checks?.visual || !checks.voice || !checks.editorial) {
+        setError("Guarda e ascolta il Reel e conferma i tre controlli prima di approvarlo.");
+        return;
+      }
+      reelReview = { videoAssetId, qaFingerprint, checks: { visual: true, voice: true, editorial: true } };
+    }
     if (variant.format === "CAROUSEL" && approvalStatus === "APPROVED") {
       const slides = slidesByVariant.get(variant.id) ?? [];
       const ready = slides.length >= 4 && slides.length <= 10 && slides.every((slide) => slide.asset_id && slide.qa_status === "PASS");
@@ -298,6 +311,7 @@ export function ApprovalsPage() {
         altText: draft.altText,
         approvalStatus,
         rejectedReason,
+        reelReview,
       });
       dirtyVariantIdsRef.current.delete(variant.id);
       await reload();
@@ -421,6 +435,10 @@ export function ApprovalsPage() {
               const asset = variant.image_asset_id ? assetMap.get(variant.image_asset_id) : undefined;
               const slides = slidesByVariant.get(variant.id) ?? [];
               const carouselReady = variant.format !== "CAROUSEL" || (slides.length >= 4 && slides.length <= 10 && slides.every((slide) => slide.asset_id && slide.qa_status === "PASS"));
+              const reelKey = `${variant.id}:${variant.video_asset_id}:${variant.qa_fingerprint}`;
+              const canReviewReel = Boolean(variant.video_asset_id && variant.qa_fingerprint && variant.qa_status === "PASS" && reelPlayed[reelKey]);
+              const checks = reelChecks[reelKey];
+              const reelReady = variant.format !== "REEL" || Boolean(canReviewReel && checks?.visual && checks.voice && checks.editorial);
               const decision = buildEditorialDecisionRecord({ topic: item.topic, objective: item.objective, provider: variant.provider, format: variant.format, eligible: variant.eligible, approvalStatus: variant.approval_status, asset, masterDecision: masterDecisions[item.id] });
               const currentSaveStatus = saveStatus[variant.id] ?? "SAVED";
               return <article className="approval-variant" key={variant.id}>
@@ -450,7 +468,25 @@ export function ApprovalsPage() {
                   })}
                   {!carouselReady && <p className="manual-warning">Approvazione bloccata: ogni slide deve avere un visuale distinto e QA PASS.</p>}
                 </div> : <>
-                  {variant.format === "REEL" ? <ReelVariantPreview profileId={variant.profile_id} contentId={item.id} posterUrl={asset?.storage_url ?? null} /> : asset ? <figure className="approval-image"><img src={asset.storage_url} alt={draft.altText || "Immagine generata"} /><figcaption>Immagine salvata · {asset.source}</figcaption></figure> : <div className="no-image-state">Nessuna immagine salvata per questa variante.</div>}
+                  {variant.format === "REEL" ? <>
+                    <ReelVariantPreview key={reelKey} profileId={variant.profile_id} contentId={item.id} videoAssetId={variant.video_asset_id ?? null}
+                      posterUrl={asset?.storage_url ?? null} onPlaybackComplete={() => setReelPlayed((previous) => ({ ...previous, [reelKey]: true }))} />
+                    {variant.approval_status !== "APPROVED" && <fieldset className="reel-review-checks" disabled={!canReviewReel}>
+                      <legend>Verifica del Reel</legend>
+                      {!canReviewReel && <p>Completa il QA e riproduci il video fino alla fine con l’audio attivo.</p>}
+                      {([
+                        ["visual", "Gesti, orientamento degli oggetti, anatomia e vestiti sono coerenti in ogni scena."],
+                        ["voice", "La voce è naturale e comprensibile. Musica, effetti e sottotitoli seguono il parlato."],
+                        ["editorial", "Tema, obiettivo e CTA rispettano il piano. Nome, colori e stile sono quelli del profilo dove pertinenti."],
+                      ] as const).map(([field, label]) => <label key={field}>
+                        <input type="checkbox" checked={Boolean(checks?.[field])} onChange={(event) => {
+                          const checked = event.target.checked;
+                          setReelChecks((previous) => ({ ...previous, [reelKey]: { ...previous[reelKey], [field]: checked } }));
+                        }} />
+                        {label}
+                      </label>)}
+                    </fieldset>}
+                  </> : asset ? <figure className="approval-image"><img src={asset.storage_url} alt={draft.altText || "Immagine generata"} /><figcaption>Immagine salvata · {asset.source}</figcaption></figure> : <div className="no-image-state">Nessuna immagine salvata per questa variante.</div>}
                   {variant.visual_generation_status === "FAIL" && <p className="manual-warning">{visualGenerationErrorMessage(variant.visual_generation_error)}</p>}
                 </>}
                 {variant.provider === "INSTAGRAM" && <details className="decision-record">
@@ -494,7 +530,7 @@ export function ApprovalsPage() {
                 <div className="approval-actions">
                   {variant.format !== "CAROUSEL" && variant.format !== "REEL" && <button className="secondary-button" type="button" disabled={busy[`image-${variant.id}`] || variant.visual_generation_status === "GENERATING"} onClick={() => void generateImage(variant)}><ImageIcon size={16} /> {busy[`image-${variant.id}`] || variant.visual_generation_status === "GENERATING" ? "Generazione visuale…" : variant.visual_generation_status === "FAIL" ? "Riprova visuale" : asset ? "Rigenera immagine" : "Genera immagine"}</button>}
                   <button className="secondary-button" type="button" disabled={busy[`qa-${variant.id}`] || currentSaveStatus === "SAVING" || currentSaveStatus === "WAITING"} onClick={() => void runQa(variant)}><CheckCircle2 size={16} /> {busy[`qa-${variant.id}`] ? "QA in corso…" : variant.qa_status === "PASS" ? "Riesegui QA" : "Esegui QA"}</button>
-                  <button className="approval-button approve" type="button" disabled={busy[`approval-${variant.id}`] || currentSaveStatus === "SAVING" || !carouselReady || variant.qa_status !== "PASS"} onClick={() => void approve(variant, "APPROVED")}><Check size={16} /> Approva</button>
+                  <button className="approval-button approve" type="button" disabled={busy[`approval-${variant.id}`] || currentSaveStatus === "SAVING" || !carouselReady || !reelReady || variant.qa_status !== "PASS"} onClick={() => void approve(variant, "APPROVED")}><Check size={16} /> Approva</button>
                   <button className="approval-button changes" type="button" disabled={busy[`approval-${variant.id}`] || currentSaveStatus === "SAVING"} onClick={() => void approve(variant, "CHANGES_REQUESTED")}><X size={16} /> Rifiuta</button>
                   {variant.approval_status !== "PENDING" && <button className="approval-button pending" type="button" disabled={busy[`approval-${variant.id}`] || currentSaveStatus === "SAVING"} onClick={() => void approve(variant, "PENDING")}><Undo2 size={16} /> Riapri</button>}
                 </div>

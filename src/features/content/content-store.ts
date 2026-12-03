@@ -39,6 +39,7 @@ export type ContentVariantRow = {
   hashtags: string[];
   visual_brief: string | null;
   image_asset_id: string | null;
+  video_asset_id?: string | null;
   visual_generation_status: "NOT_STARTED" | "GENERATING" | "PASS" | "FAIL";
   visual_generation_error: string | null;
   visual_generation_operation_id: string | null;
@@ -294,7 +295,7 @@ export async function loadContentWorkflow(profileId: string) {
 
   const contentIds = items.map((item) => item.id);
   const variantsResult = await neonClient.from("content_variants")
-    .select("id,content_id,profile_id,provider,format,eligible,hook,caption,cta,hashtags,visual_brief,image_asset_id,visual_generation_status,visual_generation_error,visual_generation_operation_id,visual_generation_started_at,visual_generation_updated_at,alt_text,approval_status,approval_mode,workflow_status,approved_by,approved_at,rejected_reason,approved_fingerprint,factual_basis,qa_status,qa_fingerprint,qa_result,qa_checked_at,created_at,updated_at")
+    .select("id,content_id,profile_id,provider,format,eligible,hook,caption,cta,hashtags,visual_brief,image_asset_id,video_asset_id,visual_generation_status,visual_generation_error,visual_generation_operation_id,visual_generation_started_at,visual_generation_updated_at,alt_text,approval_status,approval_mode,workflow_status,approved_by,approved_at,rejected_reason,approved_fingerprint,factual_basis,qa_status,qa_fingerprint,qa_result,qa_checked_at,created_at,updated_at")
     .eq("profile_id", profileId)
     .in("content_id", contentIds)
     .order("created_at", { ascending: true });
@@ -359,6 +360,7 @@ export async function reviewVariant(input: {
   altText: string;
   approvalStatus: ApprovalStatus;
   rejectedReason?: string | null;
+  reelReview?: { videoAssetId: string; qaFingerprint: string; checks: { visual: boolean; voice: boolean; editorial: boolean } };
 }) {
   const token = await authenticatedApiToken();
   const response = await fetch("/api/content-review", {
@@ -370,6 +372,7 @@ export async function reviewVariant(input: {
   if (!response.ok || !body.variantId || !body.approvalStatus || !body.workflowStatus || !body.contentStatus || !body.updatedAt) {
     if (response.status === 409) throw new Error("Il contenuto è stato modificato in un’altra sessione. Aggiorna la pagina prima di continuare.");
     if (response.status === 403 || response.status === 404) throw new Error("Non puoi modificare questo contenuto.");
+    if (body.error === "CONTENT_REVIEW_REEL_CHECKS_REQUIRED") throw new Error("Conferma i controlli visivi, la voce e la coerenza editoriale del Reel prima di approvarlo.");
     throw new Error("Revisione non salvata. Riprova.");
   }
   return { approvalStatus: body.approvalStatus, workflowStatus: body.workflowStatus, contentStatus: body.contentStatus, updatedAt: body.updatedAt };

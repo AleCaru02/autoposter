@@ -58,6 +58,8 @@ export const CAPABILITY_REGISTRY = define({
   "ai.reel.script": { classification: "USAGE_LIMITED", limitType: "COUNT_PER_MONTH", status: "LIVE_NOT_RUNTIME_VERIFIED" },
   "ai.voice.tts": { classification: "USAGE_LIMITED", limitType: "COUNT_PER_MONTH", status: "LIVE_NOT_RUNTIME_VERIFIED" },
   "video.reel.render": { classification: "USAGE_LIMITED", limitType: "COUNT_PER_MONTH", status: "LIVE_NOT_RUNTIME_VERIFIED" },
+  "video.reel.budget.script": { classification: "USAGE_LIMITED", limitType: "COUNT_PER_MONTH", status: "LIVE_NOT_RUNTIME_VERIFIED" },
+  "video.reel.clip.generate": { classification: "USAGE_LIMITED", limitType: "COUNT_PER_MONTH", status: "LIVE_NOT_RUNTIME_VERIFIED" },
   "avatar.identity.setup": { classification: "USAGE_LIMITED", limitType: "COUNT_PER_MONTH", status: "SCAFFOLD_ONLY" },
   "video.avatar.render": { classification: "USAGE_LIMITED", limitType: "COUNT_PER_MONTH", status: "SCAFFOLD_ONLY" },
   "visual.higgsfield.api": { classification: "USAGE_LIMITED", limitType: "COUNT_PER_MONTH", status: "LIVE_NOT_RUNTIME_VERIFIED" },

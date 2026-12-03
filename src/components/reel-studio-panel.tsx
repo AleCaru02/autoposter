@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Clapperboard, LoaderCircle, RefreshCcw, TriangleAlert } from "lucide-react";
 import { NavLink } from "react-router-dom";
+import { uploadPresigned } from "@vercel/blob/client";
 import { authenticatedApiToken } from "../lib/auth-token";
 import { neonClient } from "../lib/neon-client";
 import { ReelVideo } from "../lib/private-media";
@@ -24,38 +25,56 @@ type RenderJobView = {
   output_qa_status: string | null;
   dry_run?: boolean;
   kind?: "REEL_FACELESS" | "REEL_AVATAR";
+  cinematic?: boolean;
 };
 type SourceVariant = { id: string; provider: string; format: string; hook: string | null; created_at: string };
-type Engine = { ready: boolean; missing: string[]; dryRunAvailable?: boolean };
+type Engine = { ready: boolean; missing: string[]; dryRunAvailable?: boolean; cinematicQuotes?: Record<string, number>; cinematicProvider?: "WAVESPEED" };
+type ReelMode = "LOCAL" | "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
 
-/** Duration presets for a single Reel; "" keeps the profile default (20-40 s if not set). */
+/** Duration presets for a single Reel; "" keeps the profile default (30–60 s if not set). */
 const DURATION_PRESETS: Record<string, { label: string; minSeconds?: number; maxSeconds?: number }> = {
-  "": { label: "Durata predefinita del profilo (20–40 s)" },
-  "15-30": { label: "Breve · 15–30 s", minSeconds: 15, maxSeconds: 30 },
-  "20-40": { label: "Standard · 20–40 s", minSeconds: 20, maxSeconds: 40 },
-  "30-60": { label: "Approfondito · 30–60 s", minSeconds: 30, maxSeconds: 60 },
+  "": { label: "Durata predefinita del profilo" },
+  "30-40": { label: "Breve · 30–40 s", minSeconds: 30, maxSeconds: 40 },
+  "30-30": { label: "30 secondi", minSeconds: 30, maxSeconds: 30 },
+  "40-50": { label: "40–50 s", minSeconds: 40, maxSeconds: 50 },
+  "30-60": { label: "Standard · 30–60 s", minSeconds: 30, maxSeconds: 60 },
 };
 
-const STEP_LABEL: Record<string, string> = { SCRIPT: "Script", VISUALS: "Immagini delle scene", VOICE: "Voce", AVATAR: "Avatar parlante", RENDER: "Montaggio video", QA: "Controllo qualità", DONE: "Completato" };
+const STEP_LABEL: Record<string, string> = { SCRIPT: "Sceneggiatura", VISUALS: "Materiale visivo", VOICE: "Voce", AVATAR: "Avatar parlante", RENDER: "Montaggio video", QA: "Controllo qualità", DONE: "Completato" };
 const STATE_LABEL: Record<RenderJobView["state"], string> = { QUEUED: "In coda", RUNNING: "In lavorazione", READY_FOR_REVIEW: "Pronto per la revisione", FAILED: "Non riuscito", BLOCKED: "Bloccato dal budget", CANCELED: "Annullato" };
 const MISSING_LABEL: Record<string, string> = {
   REEL_ENGINE_ENABLED: "attivazione del motore Reel (REEL_ENGINE_ENABLED)",
   DATABASE_URL: "database",
   OPENAI_API_KEY: "chiave OpenAI",
+  FAL_KEY: "voce italiana Sara",
   BLOB_READ_WRITE_TOKEN: "archivio video (Vercel Blob)",
 };
 
 function errorMessage(code: string | null) {
   if (!code) return "Errore non specificato.";
+  if (code === "REEL_CINEMATIC_SOURCE_BUSY") return "Questo contenuto ha già un Reel di un altro tipo in lavorazione.";
+  if (code === "REEL_CINEMATIC_BUDGET_NOT_APPROVED" || code === "REEL_CINEMATIC_QUOTE_CHANGED") return "L'importo del Reel è cambiato. Aggiorna la pagina per vedere il nuovo tetto.";
+  if (code === "REEL_CINEMATIC_MOTION_REQUIRED") return "Per un Reel servono scene video animate. Scegli la modalità cinematografica.";
+  if (code === "REEL_VOICE_PAUSE_TOO_LONG") return "Il parlato contiene una pausa oltre un secondo. Il Reel è stato fermato.";
+  if (code.startsWith("REEL_SARA_")) return "La voce italiana Sara non è disponibile. Il Reel è stato fermato.";
+  if (code === "REEL_CINEMATIC_MONTHLY_LIMIT") return "Hai raggiunto il limite mensile di 30 Reel in questa modalità.";
+  if (code === "REEL_CINEMATIC_NOT_CONFIGURED" || code === "REEL_CINEMATIC_CAPABILITY_UNAVAILABLE") return "La generazione con clip video non è disponibile per questa attività.";
+  if (code === "REEL_CINEMATIC_CLIP_INVALID" || code === "REEL_CINEMATIC_MOTION_MISSING") return "Una clip non ha superato i controlli di formato, durata o movimento.";
+  if (code.startsWith("REEL_CINEMATIC_") || code.startsWith("REEL_PROVIDER_")) return "Il servizio video non ha completato tutte le riprese.";
   if (code.startsWith("AI_BUDGET") || code.includes("BUDGET")) return "Budget AI dell'attività esaurito: aumenta il limite o attendi il mese successivo.";
   if (code.startsWith("CAPABILITY_")) return "Limite mensile Reel raggiunto per questa attività.";
   if (code === "REEL_SCRIPT_REJECTED") return "Lo script conteneva dati non presenti nel contenuto originale ed è stato scartato. Nessun video prodotto.";
   if (code === "REEL_TECHNICAL_QA_FAILED") return "Il video non ha superato il controllo tecnico (formato, audio o durata).";
   if (code === "REEL_VOICE_TOO_LONG") return "La voce supera la durata massima scelta: il Reel è stato fermato prima di generare le immagini.";
   if (code === "REEL_VOICE_TOO_SHORT") return "La voce è più corta della durata minima scelta: il Reel è stato fermato prima di generare le immagini.";
+  if (code === "REEL_VOICE_SCRIPT_MISMATCH") return "La voce ha alterato il copione. Il Reel è stato fermato prima di generare il materiale visivo.";
   if (code === "OPENAI_TTS_CONNECT_FAILED") return "Non è stato possibile connettersi al servizio voce.";
   if (code === "OPENAI_TTS_TRANSPORT_UNCERTAIN") return "La connessione al servizio voce si è interrotta. Il passaggio è stato fermato per evitare un doppio addebito.";
   if (code === "REEL_STORAGE_UPLOAD_FAILED") return "Il salvataggio del materiale video è fallito. Il passaggio AI non viene ripetuto automaticamente.";
+  if (code === "REEL_STORAGE_NOT_CONFIGURED") return "L’archivio video dell’attività non è disponibile.";
+  if (code === "LOCAL_REEL_INVALID_MEDIA") return "Carica un MP4 verticale 1080 × 1920 con audio, di durata compresa tra 30 e 60 secondi.";
+  if (code === "LOCAL_REEL_INVALID_AUDIO") return "Il volume del Reel non rientra nei limiti del controllo audio.";
+  if (code === "LOCAL_REEL_UPLOAD_MISSING") return "Il video non è arrivato all’archivio. Riprova il caricamento.";
   if (code.startsWith("OPENAI_")) return "OpenAI non ha completato il passaggio.";
   if (code === "IDENTITY_CONSENT_REQUIRED" || code === "IDENTITY_CONSENT_REVOKED") return "Consenso all'uso di volto e voce assente o revocato: il Reel con avatar è stato fermato.";
   if (code === "AVATAR_TRAINING_VIDEO_MISSING") return "Carica e verifica il video di addestramento nella sezione Avatar.";
@@ -76,10 +95,13 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   const [sources, setSources] = useState<SourceVariant[]>([]);
   const [sourceId, setSourceId] = useState("");
   const [durationKey, setDurationKey] = useState("");
-  const [reelKind, setReelKind] = useState<"REEL_FACELESS" | "REEL_AVATAR">("REEL_FACELESS");
+  const [selectedMode, setSelectedMode] = useState<ReelMode | null>(null);
   const [avatarReady, setAvatarReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reelFile, setReelFile] = useState<File | null>(null);
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
+  const localUpload = useRef<{ profileId: string; sourceId: string; file: File; id: string; uploaded: boolean } | null>(null);
   const currentProfile = useRef(profileId);
   currentProfile.current = profileId;
 
@@ -98,7 +120,8 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   }, [profileId]);
 
   useEffect(() => {
-    setJobs([]); setEngine(null); setSourceId(""); setError(null);
+    setJobs([]); setEngine(null); setSourceId(""); setError(null); setSelectedMode(null); setDurationKey("");
+    setReelFile(null); setLocalNotice(null); localUpload.current = null;
     void refresh().catch(() => setEngine({ ready: false, missing: [] }));
     void neonClient.from("content_variants").select("id,provider,format,hook,created_at").eq("profile_id", profileId).in("format", ["POST", "STORY", "CAROUSEL"]).order("created_at", { ascending: false }).limit(20)
       .then((result) => { if (currentProfile.current === profileId && !result.error) setSources((result.data ?? []) as SourceVariant[]); });
@@ -111,17 +134,99 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     return () => window.clearInterval(timer);
   }, [active, refresh]);
 
-  async function createReel(dryRun = false) {
+  const quotes = engine?.cinematicQuotes;
+  const defaultCinematicDuration = Object.keys(quotes ?? {})[0];
+  const reelKind = selectedMode ?? "LOCAL";
+  const local = reelKind === "LOCAL";
+  const cinematic = reelKind === "CINEMATIC";
+  const effectiveDuration = cinematic ? (quotes?.[durationKey] ? durationKey : defaultCinematicDuration ?? "") : durationKey === "30-30" ? "" : durationKey;
+  const approvedMaxCostUsd = cinematic ? quotes?.[effectiveDuration] : undefined;
+  const costLabel = approvedMaxCostUsd?.toLocaleString("it-IT", { style: "currency", currency: "USD" });
+
+  async function downloadLocalBrief() {
     if (!sourceId) return;
     setBusy(true); setError(null);
     try {
-      const preset = DURATION_PRESETS[durationKey];
+      const query = new URLSearchParams({ profileId, sourceVariantId: sourceId });
+      const preset = DURATION_PRESETS[effectiveDuration];
+      if (preset?.minSeconds && preset.maxSeconds) {
+        query.set("minSeconds", String(preset.minSeconds));
+        query.set("maxSeconds", String(preset.maxSeconds));
+      }
+      const result = await api("/api/render/local-brief?" + query.toString());
+      if (!result.ok || result.body.version !== 1) {
+        setError("Non è stato possibile scaricare il brief per il PC.");
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(result.body, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "autoposter-reel.json";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setError("Download del brief non riuscito. Controlla la connessione e riprova.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addLocalReel() {
+    if (!sourceId || !reelFile) return;
+    if (!/\.mp4$/i.test(reelFile.name) || reelFile.size < 1 || reelFile.size > 100_000_000) {
+      setError("Scegli un file MP4 fino a 100 MB.");
+      return;
+    }
+    let upload = localUpload.current;
+    if (!upload || upload.profileId !== profileId || upload.sourceId !== sourceId || upload.file !== reelFile) {
+      upload = { profileId, sourceId, file: reelFile, id: crypto.randomUUID(), uploaded: false };
+      localUpload.current = upload;
+    }
+    setBusy(true);
+    setError(null);
+    setLocalNotice(null);
+    const payload = JSON.stringify({ profileId, sourceVariantId: sourceId, importId: upload.id });
+    try {
+      if (!upload.uploaded) {
+        const token = await authenticatedApiToken();
+        await uploadPresigned(`reels/${profileId}/local/${sourceId}/${upload.id}/video.mp4`, reelFile, {
+          access: "public", contentType: "video/mp4", multipart: reelFile.size > 50_000_000,
+          handleUploadUrl: "/api/render/local-import/upload", clientPayload: payload,
+          headers: { authorization: `Bearer ${token}` },
+        });
+        upload.uploaded = true;
+      }
+      const completed = await api("/api/render/local-import/complete", { method: "POST", body: payload });
+      if (!completed.ok) {
+        const code = String(completed.body.error ?? "");
+        if (code === "LOCAL_REEL_UPLOAD_MISSING" || code === "LOCAL_REEL_INVALID_MEDIA" ||
+            code === "LOCAL_REEL_INVALID_AUDIO" || code === "REEL_VOICE_PAUSE_TOO_LONG") localUpload.current = null;
+        throw new Error(errorMessage(code));
+      }
+      if (currentProfile.current === profileId) {
+        setLocalNotice("Reel importato e pronto in Revisione.");
+        setReelFile(null);
+      }
+    } catch (reason) {
+      if (currentProfile.current === profileId) setError(upload.uploaded && reason instanceof Error ? reason.message : "Caricamento non riuscito. Riprova.");
+    } finally { setBusy(false); }
+  }
+
+  async function createReel(dryRun = false) {
+    if (!sourceId || (cinematic && !approvedMaxCostUsd)) return;
+    setBusy(true); setError(null);
+    try {
+      const preset = DURATION_PRESETS[effectiveDuration];
       const duration = preset?.minSeconds && preset.maxSeconds ? { minSeconds: preset.minSeconds, maxSeconds: preset.maxSeconds } : undefined;
       const avatar = reelKind === "REEL_AVATAR";
-      const result = await api("/api/render/enqueue", { method: "POST", body: JSON.stringify({ profileId, sourceVariantId: sourceId, requestId: crypto.randomUUID(), dryRun: avatar ? true : dryRun, duration, ...(avatar ? { kind: "REEL_AVATAR" } : {}) }) });
+      const result = await api("/api/render/enqueue", { method: "POST", body: JSON.stringify({
+        profileId, sourceVariantId: sourceId, requestId: crypto.randomUUID(), dryRun: avatar ? true : dryRun, duration,
+        ...(avatar ? { kind: "REEL_AVATAR" } : {}), ...(cinematic ? { cinematic: true, approvedMaxCostUsd } : {}),
+      }) });
       if (!result.ok) {
         const code = String(result.body.error ?? "");
-        setError(code === "REEL_QUEUE_FULL" ? "Ci sono già 3 Reel in lavorazione per questa attività." : code === "REEL_SOURCE_NOT_ELIGIBLE" ? "Il contenuto scelto non ha un testo sufficiente per un Reel." : code === "REEL_ENGINE_NOT_CONFIGURED" ? "Il motore Reel non è ancora configurato." : code === "REEL_DRY_RUN_NOT_ALLOWED" ? "L'anteprima simulata dell'avatar è disponibile solo nell'ambiente di test." : code.startsWith("IDENTITY_") || code.startsWith("AVATAR_") ? errorMessage(code) : "Avvio del Reel non riuscito. Riprova.");
+        const detailed = /^(IDENTITY_|AVATAR_|REEL_CINEMATIC_|CAPABILITY_|AI_BUDGET_)/.test(code);
+        setError(code === "REEL_QUEUE_FULL" ? "Ci sono già 3 Reel in lavorazione per questa attività." : code === "REEL_SOURCE_NOT_ELIGIBLE" ? "Il contenuto scelto non ha un testo sufficiente per un Reel." : code === "REEL_ENGINE_NOT_CONFIGURED" ? "Il motore Reel non è ancora configurato." : code === "REEL_DRY_RUN_NOT_ALLOWED" ? "L'anteprima simulata dell'avatar è disponibile solo nell'ambiente di test." : detailed ? errorMessage(code) : "Avvio del Reel non riuscito. Riprova.");
       }
       await refresh();
     } catch {
@@ -137,39 +242,53 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       <div>
         <p className="eyebrow">Reel · video 9:16</p>
         <h2 id="reel-studio-title">Trasforma un contenuto in Reel</h2>
-        <p>Script, immagini, voce italiana, sottotitoli e montaggio nel cloud. Il Reel arriva in Revisioni: niente viene pubblicato senza la tua approvazione.</p>
+        <p>Prepara un Reel con voce italiana Sara, scene animate e sottotitoli.</p>
       </div>
     </header>
 
-    {engine && !engine.ready && <div className="reel-config-state" role="status">
+    {!local && engine && !engine.ready && <div className="reel-config-state" role="status">
       <TriangleAlert size={16} aria-hidden="true" />
       <span>Da configurare{engine.missing.length ? `: ${engine.missing.map((key) => MISSING_LABEL[key] ?? key).join(", ")}` : ""}. Puoi preparare i contenuti, ma la generazione video è disattivata.</span>
     </div>}
 
     <div className="reel-create-row">
       <label>Contenuto di partenza
-        <select value={sourceId} onChange={(event) => setSourceId(event.target.value)} disabled={!engine?.ready || busy}>
+        <select value={sourceId} onChange={(event) => { setSourceId(event.target.value); setReelFile(null); setLocalNotice(null); }} disabled={busy || (!local && !engine?.ready)}>
           <option value="">Scegli un contenuto…</option>
           {sources.map((source) => <option key={source.id} value={source.id}>{source.provider} · {source.format} · {(source.hook ?? "Senza hook").slice(0, 70)}</option>)}
         </select>
       </label>
       <label>Tipo
-        <select value={reelKind} onChange={(event) => setReelKind(event.target.value as "REEL_FACELESS" | "REEL_AVATAR")} disabled={!engine?.ready || busy}>
-          <option value="REEL_FACELESS">Senza volto (immagini e voce)</option>
-          <option value="REEL_AVATAR" disabled={!avatarReady || !engine?.dryRunAvailable}>Con il mio avatar · anteprima simulata{avatarReady ? "" : " (configura l'avatar)"}</option>
+        <select value={reelKind} onChange={(event) => setSelectedMode(event.target.value as ReelMode)} disabled={busy}>
+          <option value="LOCAL">Sul computer · 0 € di API</option>
+          <option value="CINEMATIC" disabled={!engine?.ready || !defaultCinematicDuration}>{engine?.cinematicProvider === "WAVESPEED" ? "Cinematografico AI · 30 s" : "Cinematografico · clip video"}{defaultCinematicDuration ? "" : " (da attivare)"}</option>
+          {engine?.dryRunAvailable && <option value="REEL_FACELESS" disabled={!engine?.ready}>Prova tecnica a costo zero</option>}
+          <option value="REEL_AVATAR" disabled={!engine?.ready || !avatarReady || !engine?.dryRunAvailable}>Con il mio avatar · anteprima simulata{avatarReady ? "" : " (configura l'avatar)"}</option>
         </select>
       </label>
       <label>Durata
-        <select value={durationKey} onChange={(event) => setDurationKey(event.target.value)} disabled={!engine?.ready || busy}>
-          {Object.entries(DURATION_PRESETS).map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
+        <select value={effectiveDuration} onChange={(event) => setDurationKey(event.target.value)} disabled={busy || (!local && !engine?.ready) || (cinematic && !defaultCinematicDuration)}>
+          {Object.entries(DURATION_PRESETS).filter(([key]) => cinematic ? quotes?.[key] : key !== "30-30").map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
         </select>
       </label>
-      <button className="primary-button" type="button" onClick={() => void createReel()} disabled={!engine?.ready || !sourceId || busy}>
-        {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} {reelKind === "REEL_AVATAR" ? "Crea anteprima avatar" : "Crea Reel"}
-      </button>
+      {local ? <button className="primary-button" type="button" onClick={() => void downloadLocalBrief()} disabled={!sourceId || busy}>
+        {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} Scarica brief per il PC
+      </button> : <button className="primary-button" type="button" onClick={() => void createReel(reelKind === "REEL_FACELESS")} disabled={!engine?.ready || !sourceId || busy || (cinematic && !approvedMaxCostUsd)}>
+        {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} {cinematic ? `Genera Reel · max ${costLabel ?? "—"}` : reelKind === "REEL_AVATAR" ? "Crea anteprima avatar" : "Avvia prova a secco"}
+      </button>}
     </div>
-    {engine?.dryRunAvailable && reelKind === "REEL_FACELESS" && <button className="secondary-button reel-dry-run" type="button" onClick={() => void createReel(true)} disabled={!sourceId || busy}>Prova a secco senza AI (solo ambiente di test, costo 0)</button>}
-    <p className="field-help">Costo misurato sul primo Reel reale: circa 0,50 $ con 6 scene (immagini, voce, script). Tetto massimo per Reel: 2 $, conteggiato nel budget AI dell'attività.</p>
+    {local && <div className="reel-local-import">
+      <p className="field-help">Il brief include il contenuto sorgente, il piano editoriale e il brand. Carica il video generato sul PC per lo stesso contenuto.</p>
+      <label>Reel generato in locale
+        <input key={`${profileId}:${sourceId}`} aria-label="File MP4 del Reel" type="file" accept=".mp4,video/mp4" disabled={busy || !sourceId}
+          onChange={event => { setReelFile(event.target.files?.[0] ?? null); setLocalNotice(null); }} />
+      </label>
+      <button className="secondary-button" type="button" onClick={() => void addLocalReel()} disabled={busy || !sourceId || !reelFile}>
+        {busy ? "Elaborazione…" : "Carica MP4 in Revisione"}
+      </button>
+      {localNotice && <p role="status">{localNotice} <NavLink to="/app/approvazioni">Apri Revisioni</NavLink></p>}
+    </div>}
+    {cinematic && <p className="field-help">Il tetto include riprese, voce e sceneggiatura nel budget AI dell'attività.</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
 
     <div className="reel-job-list">
@@ -177,7 +296,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       {!jobs.length && <p className="field-help">Nessun Reel ancora creato per questa attività.</p>}
       {jobs.map((job) => <article className={`reel-job reel-job-${job.state.toLowerCase()}`} key={job.id}>
         <header>
-          <strong>{job.kind === "REEL_AVATAR" ? (job.dry_run ? "Avatar · anteprima simulata · " : "Avatar · ") : ""}{job.dry_run && job.kind !== "REEL_AVATAR" && !(job.title ?? "").startsWith("Prova a secco") ? "Prova a secco · " : ""}{job.title || job.hook || "Reel"}</strong>
+          <strong>{job.kind === "REEL_AVATAR" ? (job.dry_run ? "Avatar · anteprima simulata · " : "Avatar · ") : job.cinematic ? "Cinematografico · " : ""}{job.dry_run && job.kind !== "REEL_AVATAR" && !(job.title ?? "").startsWith("Prova a secco") ? "Prova a secco · " : ""}{job.title || job.hook || "Reel"}</strong>
           <span className="reel-job-state">{STATE_LABEL[job.state]}</span>
         </header>
         {(job.state === "QUEUED" || job.state === "RUNNING") && <div className="reel-progress" role="progressbar" aria-valuemin={0} aria-valuemax={job.steps_total} aria-valuenow={job.steps_completed} aria-label="Avanzamento Reel">
@@ -187,7 +306,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
         {(job.state === "FAILED" || job.state === "BLOCKED") && <p className="manual-warning">{errorMessage(job.last_error_code)}</p>}
         {job.video_url && <ReelVideo className="reel-player" profileId={profileId} src={job.video_url} poster={job.cover_url} />}
         <footer>
-          <small>{new Date(job.created_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}{job.duration_seconds ? ` · ${job.duration_seconds.toFixed(1)} s` : ""} · costo {job.cost_usd.toFixed(2)} $</small>
+          <small>{new Date(job.created_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}{job.duration_seconds ? ` · ${job.duration_seconds.toFixed(1)} s` : ""} · {job.cinematic ? "costo stimato" : "costo"} {job.cost_usd.toFixed(2)} $</small>
           {job.state === "READY_FOR_REVIEW" && <NavLink className="secondary-button" to="/app/approvazioni">Rivedi e approva</NavLink>}
         </footer>
       </article>)}

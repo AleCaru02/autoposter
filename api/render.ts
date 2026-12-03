@@ -2,13 +2,17 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { timingSafeEqual } from "node:crypto";
 import { neon } from "@neondatabase/serverless";
 import { waitUntil } from "@vercel/functions";
+import { handleUploadPresigned, type HandleUploadPresignedBody } from "@vercel/blob/client";
 import { advanceRenderJob, ReelPipelineError } from "./_lib/reel/reel-pipeline.js";
 import { claimDueRenderJobs, claimRenderJob, classifyRenderError, enqueueReelJob, failRenderJob, listRenderJobs, yieldRenderJob } from "./_lib/reel/render-jobs.js";
-import { createReelRuntime } from "./_lib/reel/reel-runtime.js";
+import { createReelRuntime, loadReelContext } from "./_lib/reel/reel-runtime.js";
 import { reelStorageConfigured } from "./_lib/reel/reel-storage.js";
+import { importLocalReel, signLocalReelUpload } from "./_lib/reel/local-reel-import.js";
 import { renderSelfTest } from "./_lib/reel/reel-selftest.js";
 import { createDryRunReelRuntime, dryRunAllowed } from "./_lib/reel/reel-dry-run.js";
 import { checkOpenAiModelAccess } from "./_lib/reel/openai-access.js";
+import { REEL_SCRIPT_MODEL } from "./_lib/reel/reel-script.js";
+import { saraNarrationConfigured } from "./_lib/reel/sara-tts.js";
 import { enqueueAutoReelPilot, reviewAutoReelPilot } from "./_lib/reel/auto-reel.js";
 import { dispatchContinuation, parseContinuationQuery } from "./_lib/reel/render-continuation.js";
 import type { RenderJob } from "./_lib/reel/reel-pipeline.js";
@@ -18,6 +22,10 @@ import { createAvatarReelRuntime } from "./_lib/avatar/avatar-runtime.js";
 import { activeConsent, getSetup, listAssets } from "./_lib/avatar/identity-store.js";
 import { identityStorageConfigured } from "./_lib/avatar/identity-storage.js";
 import { avatarProviderReadiness } from "./_lib/avatar/avatar-provider.js";
+import { authorizeCinematicQuote, cinematicCapability, cinematicConfig, cinematicMaxUsd, cinematicShotCount, WAVESPEED_VOICE_POLICY } from "./_lib/reel/reel-cinematic.js";
+import { normalizeDurationPolicy, resolveDurationPolicy } from "./_lib/reel/reel-duration.js";
+import { EntitlementUsageService } from "./_lib/entitlement-usage.js";
+import { ActivityBudgetEngine } from "./_lib/activity-budget.js";
 
 // Pro + Fluid compute: one invocation can finish a whole Reel (script, voice, 6 stills, render).
 export const config = { maxDuration: 800 };
@@ -41,6 +49,7 @@ export function reelEngineReadiness(env: Record<string, string | undefined> = pr
   if (env.REEL_ENGINE_ENABLED?.trim().toLowerCase() !== "true") missing.push("REEL_ENGINE_ENABLED");
   if (!env.DATABASE_URL) missing.push("DATABASE_URL");
   if (!env.OPENAI_API_KEY) missing.push("OPENAI_API_KEY");
+  if (!saraNarrationConfigured(env)) missing.push("FAL_KEY");
   if (!reelStorageConfigured(env)) missing.push("BLOB_READ_WRITE_TOKEN");
   return { ready: missing.length === 0, missing };
 }
@@ -84,9 +93,12 @@ export async function avatarEnqueueBlock(sql: ReturnType<typeof neon>, profileId
 async function runJob(job: RenderJob, deadlineAt: number): Promise<RunOutcome> {
   const sql = neon(process.env.DATABASE_URL!);
   try {
+    if (job.cinematic && ["SCRIPT", "VOICE", "VISUALS"].includes(job.step)
+        && !cinematicConfig(process.env, job.cinematic.provider ?? "KLING"))
+      throw new ReelPipelineError("REEL_CINEMATIC_NOT_CONFIGURED", false);
     const deps = job.dry_run
       ? createDryRunReelRuntime({ DATABASE_URL: process.env.DATABASE_URL, BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN })
-      : createReelRuntime({ DATABASE_URL: process.env.DATABASE_URL, OPENAI_API_KEY: process.env.OPENAI_API_KEY, BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN });
+      : createReelRuntime(process.env);
     const configuredCap = Number(process.env.REEL_JOB_MAX_COST_USD);
     const maxCostUsd = Number.isFinite(configuredCap) && configuredCap > 0 ? Math.min(configuredCap, 10) : 2;
     let result;
@@ -103,8 +115,9 @@ async function runJob(job: RenderJob, deadlineAt: number): Promise<RunOutcome> {
     }
     console.log("reel-render", { jobId: job.id, profileId: job.profile_id, state: result.state, step: job.step, costUsd: job.cost_usd });
     if (result.state === "RUNNING") {
-      await yieldRenderJob(sql, job);
-      return { state: "YIELDED", retryInSeconds: 0 };
+      const delay = "reason" in result && result.reason === "WAITING_FOR_CLIPS" ? 45 : 0;
+      await yieldRenderJob(sql, job, delay);
+      return { state: "YIELDED", retryInSeconds: delay };
     }
     return { state: result.state, retryInSeconds: null };
   } catch (reason) {
@@ -138,7 +151,13 @@ async function driveRenderJob(jobId: string | null, deadlineAt: number, hop: num
     const outcome = await runJob(job, deadlineAt);
     states.push(outcome.state);
     if (outcome.state === "YIELDED") {
-      await handOff(job.id, hop + 1, 0);
+      const delay = outcome.retryInSeconds ? outcome.retryInSeconds + 1 : 0;
+      if (delay && round < 3 && Date.now() + delay * 1_000 + MIN_RUN_MS < deadlineAt) {
+        await sleep(delay * 1_000);
+        target = job.id;
+        continue;
+      }
+      await handOff(job.id, hop + 1, delay);
       break;
     }
     if (outcome.state === "QUEUED" && outcome.retryInSeconds !== null) {
@@ -199,7 +218,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (req.query.check === "openai") {
         // Model metadata only: no generation, no cost. Never returns the key.
         if (!process.env.OPENAI_API_KEY) return res.status(200).json({ ready: false, error: "OPENAI_API_KEY_MISSING" });
-        return res.status(200).json(await checkOpenAiModelAccess(process.env.OPENAI_API_KEY));
+        return res.status(200).json(await checkOpenAiModelAccess(process.env.OPENAI_API_KEY, REEL_SCRIPT_MODEL));
       }
       return res.status(200).json(await renderSelfTest());
     } catch (reason) {
@@ -209,36 +228,113 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const token = bearer(req);
   if (!token) return res.status(401).json({ error: "AUTH_REQUIRED" });
-  const profileId = String((req.method === "GET" ? req.query.profileId : req.body?.profileId) ?? "");
+  const upload = path === "local-import/upload" ? req.body as HandleUploadPresignedBody | undefined : undefined;
+  let localImport: { profileId?: string; sourceVariantId?: string; importId?: string } | undefined;
+  if (path === "local-import/upload") {
+    if (req.method !== "POST") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
+    if (!upload || upload.type !== "blob.generate-presigned-url") return res.status(400).json({ error: "LOCAL_REEL_INPUT_INVALID" });
+    try { localImport = JSON.parse(String(upload.payload.clientPayload ?? "{}")) ?? undefined; }
+    catch { return res.status(400).json({ error: "LOCAL_REEL_INPUT_INVALID" }); }
+  }
+  const profileId = String((req.method === "GET" ? req.query.profileId : localImport?.profileId ?? req.body?.profileId) ?? "");
   if (!UUID.test(profileId)) return res.status(400).json({ error: "PROFILE_ID_REQUIRED" });
 
   try {
     const access = await authorizedUser(token, profileId);
     if (!access) return res.status(404).json({ error: "PROFILE_NOT_FOUND" });
 
+    if (path === "local-import/upload" || path === "local-import/complete") {
+      if (req.method !== "POST") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
+      if (!process.env.DATABASE_URL || !process.env.BLOB_READ_WRITE_TOKEN?.trim()) {
+        return res.status(503).json({ error: "REEL_STORAGE_NOT_CONFIGURED" });
+      }
+      const sql = neon(process.env.DATABASE_URL);
+      const storageToken = process.env.BLOB_READ_WRITE_TOKEN.trim();
+      const sourceId = String((localImport ?? req.body)?.sourceVariantId ?? "");
+      const importId = String((localImport ?? req.body)?.importId ?? "");
+      if (!UUID.test(sourceId) || !UUID.test(importId)) return res.status(400).json({ error: "LOCAL_REEL_INPUT_INVALID" });
+      if (upload) {
+        const request = new Request(`https://${req.headers.host ?? "localhost"}${req.url ?? "/api/render/local-import/upload"}`, {
+          method: "POST",
+          headers: new Headers(Object.entries(req.headers).flatMap(([key, value]) => typeof value === "string" ? [[key, value]] : [])),
+        });
+        const result = await handleUploadPresigned({
+          body: upload, request, webhookPublicKey: process.env.BLOB_WEBHOOK_PUBLIC_KEY || "callbacks-disabled",
+          getSignedToken: pathname => signLocalReelUpload(sql, profileId, sourceId, importId, pathname, storageToken),
+        });
+        return res.status(200).json(result);
+      }
+      return res.status(200).json(await importLocalReel(sql, profileId, sourceId, importId, storageToken));
+    }
+
+    if (path === "local-brief") {
+      if (req.method !== "GET") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
+      if (!process.env.DATABASE_URL) return res.status(503).json({ error: "DATABASE_URL_REQUIRED" });
+      const variantId = String(req.query.sourceVariantId ?? "");
+      if (!UUID.test(variantId)) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
+      const sql = neon(process.env.DATABASE_URL);
+      const [profile] = await sql`select reel_min_seconds, reel_max_seconds from public.profiles where id=${profileId}::uuid` as Array<{ reel_min_seconds: number | null; reel_max_seconds: number | null }>;
+      const { source } = await loadReelContext(sql, { profile_id: profileId, source_variant_id: variantId });
+      const requested = req.query.minSeconds !== undefined || req.query.maxSeconds !== undefined
+        ? normalizeDurationPolicy({ minSeconds: Number(req.query.minSeconds), maxSeconds: Number(req.query.maxSeconds) }, "CONTENT")
+        : undefined;
+      if (requested === null) return res.status(400).json({ error: "REEL_DURATION_INVALID" });
+      const duration = resolveDurationPolicy({ content: requested, profile: profile && { minSeconds: profile.reel_min_seconds, maxSeconds: profile.reel_max_seconds } });
+      return res.status(200).json({ version: 1, duration, source });
+    }
+
     if (path === "status") {
       if (req.method !== "GET") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
       if (!process.env.DATABASE_URL) return res.status(200).json({ engine: { ready: false, missing: readiness.missing }, jobs: [] });
       const jobs = await listRenderJobs(neon(process.env.DATABASE_URL), profileId);
-      return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed() }, jobs });
+      const cinematic = cinematicConfig(process.env);
+      const provider = cinematic && "provider" in cinematic ? cinematic.provider : undefined;
+      const entitlement = new EntitlementUsageService(process.env.DATABASE_URL);
+      const entitled = cinematic && (await entitlement.canUseCapability(profileId, cinematicCapability(provider), provider ? cinematicShotCount(WAVESPEED_VOICE_POLICY, provider) : 1)).allowed;
+      const hasJobs = provider !== "WAVESPEED" || (await entitlement.canUseCapability(profileId, "video.reel.budget.script")).allowed;
+      const durations = provider === "WAVESPEED" ? [[WAVESPEED_VOICE_POLICY.minSeconds, WAVESPEED_VOICE_POLICY.maxSeconds]] : [[30, 40], [40, 50], [30, 60]];
+      const cinematicQuotes = cinematic && entitled && hasJobs ? Object.fromEntries(durations.flatMap(([minSeconds, maxSeconds]) => {
+        const cap = cinematicMaxUsd({ minSeconds, maxSeconds, source: "CONTENT" }, cinematic.rateUsd, provider);
+        return cap <= cinematic.maxUsd + 1e-9 ? [[`${minSeconds}-${maxSeconds}`, cap]] : [];
+      })) : {};
+      return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed(), cinematicQuotes, cinematicProvider: provider }, jobs });
     }
 
     if (path === "enqueue") {
       if (req.method !== "POST") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
       const dryRun = req.body?.dryRun === true;
       if (dryRun && !dryRunAllowed()) return res.status(403).json({ error: "REEL_DRY_RUN_NOT_ALLOWED" });
-      const missing = dryRun ? readiness.missing.filter((key) => key !== "OPENAI_API_KEY") : readiness.missing;
+      const missing = dryRun ? readiness.missing.filter((key) => key !== "OPENAI_API_KEY" && key !== "FAL_KEY") : readiness.missing;
       if (missing.length) return res.status(409).json({ error: "REEL_ENGINE_NOT_CONFIGURED", missing });
       const sourceVariantId = String(req.body?.sourceVariantId ?? "");
       const requestId = String(req.body?.requestId ?? "");
       if (!UUID.test(sourceVariantId) || !UUID.test(requestId)) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
       const sql = neon(process.env.DATABASE_URL!);
       const kind = req.body?.kind === "REEL_AVATAR" ? "REEL_AVATAR" : "REEL_FACELESS";
+      const wantsCinematic = req.body?.cinematic === true;
+      if (wantsCinematic && (dryRun || kind === "REEL_AVATAR")) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
+      if (!wantsCinematic && !dryRun && kind === "REEL_FACELESS")
+        return res.status(409).json({ error: "REEL_CINEMATIC_MOTION_REQUIRED" });
+      const cinematic = wantsCinematic ? authorizeCinematicQuote(cinematicConfig(process.env), req.body?.duration, req.body?.approvedMaxCostUsd) : undefined;
+      if (cinematic) {
+        const policy = normalizeDurationPolicy(req.body.duration, "CONTENT")!;
+        const databaseUrl = process.env.DATABASE_URL!;
+        const entitlement = new EntitlementUsageService(databaseUrl);
+        const allowed = await entitlement.canUseCapability(profileId, cinematicCapability(cinematic.provider), cinematicShotCount(policy, cinematic.provider));
+        if (!allowed.allowed) return res.status(409).json({ error: "REEL_CINEMATIC_CAPABILITY_UNAVAILABLE" });
+        if (cinematic.provider === "WAVESPEED" && !(await entitlement.canUseCapability(profileId, "video.reel.budget.script")).allowed)
+          return res.status(409).json({ error: "REEL_CINEMATIC_MONTHLY_LIMIT" });
+        const funding = await new ActivityBudgetEngine(databaseUrl).preflight({
+          profileId, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: cinematic.capUsd, costBucket: cinematic.provider === "WAVESPEED" ? "OTHER_AI" : "HIGGSFIELD",
+        });
+        if (!funding.allowed) return res.status(409).json({ error: funding.reason ?? "AI_BUDGET_HARD_STOP" });
+      }
       if (kind === "REEL_AVATAR") {
         const blocked = await avatarEnqueueBlock(sql, profileId, dryRun);
         if (blocked) return res.status(409).json({ error: blocked });
       }
-      const queued = await enqueueReelJob(sql, { profileId, sourceVariantId, requestId, requestedBy: access.ownerId, dryRun, duration: req.body?.duration ?? undefined, kind });
+      const duration = cinematic?.fixedDurationSeconds ? WAVESPEED_VOICE_POLICY : req.body?.duration ?? undefined;
+      const queued = await enqueueReelJob(sql, { profileId, sourceVariantId, requestId, requestedBy: access.ownerId, dryRun, duration, kind, cinematic });
       if (queued.created) {
         const deadlineAt = Date.now() + WORK_BUDGET_MS;
         waitUntil(driveRenderJob(queued.id, deadlineAt, 0).catch((reason) => {
@@ -253,6 +349,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const code = reason instanceof Error ? reason.message.split(":")[0] : "UNKNOWN";
     if (code === "SESSION_INVALID") return res.status(401).json({ error: code });
     if (code === "REEL_DURATION_INVALID") return res.status(400).json({ error: code });
+    if (code === "LOCAL_REEL_INPUT_INVALID") return res.status(400).json({ error: code });
+    if (/^LOCAL_REEL_(INVALID_MEDIA|INVALID_AUDIO|UPLOAD_MISSING|IMPORT_CONFLICT)$/.test(code) || code === "REEL_VOICE_PAUSE_TOO_LONG") {
+      return res.status(409).json({ error: code });
+    }
+    if (/^REEL_CINEMATIC_/.test(code)) return res.status(409).json({ error: code });
     if (/^REEL_(SOURCE_NOT_ELIGIBLE|QUEUE_FULL|ENQUEUE_INPUT_INVALID)$/.test(code)) return res.status(409).json({ error: code });
     console.error("reel-render-route-failed", { path, code });
     return res.status(500).json({ error: "RENDER_ROUTE_FAILED" });

@@ -6,9 +6,16 @@ import { runMediaBinary } from "../api/_lib/reel/media-binaries.js";
 import { renderCaptionPng, countPaintedPixels, splitCaptionCues, timeCaptionCues, wrapCaptionLines } from "../api/_lib/reel/reel-captions.js";
 import { buildReelFfmpegArgs, extractFrame, renderReel } from "../api/_lib/reel/reel-render.js";
 import { parseFfprobeJson, probeReel, reelTechnicalQa } from "../api/_lib/reel/reel-probe.js";
+import { inspectLocalReelFile, localReelPath, signLocalReelUpload } from "../api/_lib/reel/local-reel-import.js";
 
 // --- Pure caption logic ---
 const narration = "Gestire un affitto breve a Milano non è solo pubblicare un annuncio. Servono prezzi aggiornati, check-in senza attese e pulizie coordinate. Ecco da dove partire.";
+const importProfile = "10000000-0000-4000-8000-000000000001";
+const importSource = "10000000-0000-4000-8000-000000000002";
+const importId = "10000000-0000-4000-8000-000000000003";
+assert.throws(() => localReelPath("../other-profile", importSource, importId), /LOCAL_REEL_INPUT_INVALID/);
+await assert.rejects(signLocalReelUpload({} as Parameters<typeof signLocalReelUpload>[0], importProfile, importSource, importId,
+  localReelPath(importId, importSource, importId), ""), /LOCAL_REEL_INPUT_INVALID/);
 const cues = splitCaptionCues(narration);
 assert.ok(cues.length >= 4, "la narrazione deve essere divisa in più sottotitoli brevi");
 assert.ok(cues.every((cue) => cue.length <= 44 || !cue.includes(" ")), `cue troppo lunghi: ${cues.join(" | ")}`);
@@ -70,6 +77,7 @@ try {
   assert.equal(qa.status, "PASS", `QA tecnico fallito: ${qa.errors.join(",")}`);
   assert.equal(qa.probe.videoCodec, "h264");
   assert.equal(qa.probe.audioCodec, "aac");
+  await assert.rejects(inspectLocalReelFile(outputPath), /LOCAL_REEL_INVALID_MEDIA/, "un Reel importato deve rispettare il minimo di 30 secondi");
 
   const framePath = join(dir, "frame.png");
   await extractFrame(outputPath, 1, framePath);

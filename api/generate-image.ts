@@ -9,7 +9,7 @@ import { findReusableAsset, visualFingerprint, type ReusableAssetCandidate } fro
 import { normalizeBrandVisualIdentity } from "./_lib/brand-visual-identity.js";
 import { brandTextStyle, confirmedBrandLogoId, verifiedBrandLogoDataUrl } from "./_lib/brand-visual-assets.js";
 import { visualHeadlineForBrief } from "./_lib/visual-headline.js";
-import { editorialPlacementForContent } from "./_lib/social-creative-direction.js";
+import { carouselSlideArtDirection, editorialPlacementForContent } from "./_lib/social-creative-direction.js";
 import { neonDataApiUrl } from "./_lib/neon-endpoints.js";
 import { dataApiFetch } from "./_lib/cold-start-fetch.js";
 
@@ -29,7 +29,7 @@ type VariantRow = {
   image_asset_id: string | null;
   hook: string | null;
 };
-type CarouselSlideImageRow = { id: string; content_id: string; variant_id: string; visual_brief: string; headline: string; body: string; alt_text: string; asset_id: string | null };
+type CarouselSlideImageRow = { id: string; content_id: string; variant_id: string; visual_brief: string; headline: string; body: string; alt_text: string; asset_id: string | null; position: number; purpose: string };
 type AssetRow = ReusableAssetCandidate;
 
 function bearer(req: VercelRequest) {
@@ -145,7 +145,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     let savedSlide: CarouselSlideImageRow | null = null;
     if (carouselSlideId) {
       if (!savedVariant || savedVariant.format !== "CAROUSEL") return res.status(409).json({ error: "CAROUSEL_VARIANT_REQUIRED" });
-      const slideRows = await readRows<CarouselSlideImageRow>(`content_carousel_slides?id=eq.${encodeURIComponent(carouselSlideId)}&profile_id=eq.${encodeURIComponent(profileId)}&variant_id=eq.${encodeURIComponent(savedVariant.id)}&select=id,content_id,variant_id,visual_brief,headline,body,alt_text,asset_id&limit=1`, token);
+      const slideRows = await readRows<CarouselSlideImageRow>(`content_carousel_slides?id=eq.${encodeURIComponent(carouselSlideId)}&profile_id=eq.${encodeURIComponent(profileId)}&variant_id=eq.${encodeURIComponent(savedVariant.id)}&select=id,content_id,variant_id,visual_brief,headline,body,alt_text,asset_id,position,purpose&limit=1`, token);
       savedSlide = slideRows[0] ?? null;
       if (!savedSlide) return res.status(404).json({ error: "CAROUSEL_SLIDE_NOT_FOUND" });
       visualBrief = savedSlide.visual_brief.trim().slice(0,2_000);
@@ -170,7 +170,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // Reuse matching needs only metadata: never download every stored image (2-3 MB each) here.
     const candidates = (await readRows<Omit<ReusableAssetCandidate, "storage_url">>(`assets?profile_id=eq.${encodeURIComponent(profileId)}&kind=eq.IMAGE&storage_url=not.is.null&select=id,source,kind,name,mime_type,tags,metadata,created_at&order=created_at.desc&limit=100`, token))
       .map((row) => ({ ...row, storage_url: "stored" }) as ReusableAssetCandidate);
-    const reusable = forceNewImage ? null : await findReusableAsset({ visualBrief, aspectRatio, candidates });
+    const reusable = forceNewImage || savedSlide ? null : await findReusableAsset({ visualBrief, aspectRatio, candidates });
     if (reusable) {
       const storedRows = await readRows<{ storage_url: string }>(`assets?id=eq.${encodeURIComponent(reusable.asset.id)}&profile_id=eq.${encodeURIComponent(profileId)}&select=storage_url&limit=1`, token);
       if (!storedRows[0]?.storage_url) throw new Error("REUSED_ASSET_NOT_FOUND");
@@ -238,7 +238,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       format: requestedFormat,
       visualBrief,
       caption,
-      additionalDirection,
+      additionalDirection: savedSlide ? [carouselSlideArtDirection(savedSlide.position, savedSlide.purpose), additionalDirection].filter(Boolean).join(" ") : additionalDirection,
       typography,
     });
     const dataUrl = `data:${result.mimeType};base64,${result.base64}`;

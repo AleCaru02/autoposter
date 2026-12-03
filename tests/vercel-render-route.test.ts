@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 // Runtime behaviour of the route without any database, OpenAI or Blob access.
-for (const key of ["REEL_ENGINE_ENABLED", "DATABASE_URL", "OPENAI_API_KEY", "BLOB_READ_WRITE_TOKEN", "CRON_SECRET"]) delete process.env[key];
+for (const key of ["REEL_ENGINE_ENABLED", "DATABASE_URL", "OPENAI_API_KEY", "FAL_KEY", "BLOB_READ_WRITE_TOKEN", "CRON_SECRET"]) delete process.env[key];
 const { default: handler, reelEngineReadiness } = await import("../api/render.js");
 
 type Captured = { status: number; body: unknown; headers: Record<string, string> };
@@ -17,9 +17,10 @@ function call(input: { method: string; path: string; headers?: Record<string, st
   return (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, res).then(() => captured);
 }
 
-assert.deepEqual(reelEngineReadiness({}).missing, ["REEL_ENGINE_ENABLED", "DATABASE_URL", "OPENAI_API_KEY", "BLOB_READ_WRITE_TOKEN"]);
-assert.equal(reelEngineReadiness({ REEL_ENGINE_ENABLED: "TRUE", DATABASE_URL: "x", OPENAI_API_KEY: "x", BLOB_READ_WRITE_TOKEN: "x" }).ready, true);
-assert.equal(reelEngineReadiness({ REEL_ENGINE_ENABLED: "yes", DATABASE_URL: "x", OPENAI_API_KEY: "x", BLOB_READ_WRITE_TOKEN: "x" }).ready, false, "only the explicit value true enables paid rendering");
+assert.deepEqual(reelEngineReadiness({}).missing, ["REEL_ENGINE_ENABLED", "DATABASE_URL", "OPENAI_API_KEY", "FAL_KEY", "BLOB_READ_WRITE_TOKEN"]);
+assert.equal(reelEngineReadiness({ REEL_ENGINE_ENABLED: "true", DATABASE_URL: "x", OPENAI_API_KEY: "x", BLOB_READ_WRITE_TOKEN: "x" }).ready, false, "live rendering requires Sara");
+assert.equal(reelEngineReadiness({ REEL_ENGINE_ENABLED: "TRUE", DATABASE_URL: "x", OPENAI_API_KEY: "x", FAL_KEY: "x", BLOB_READ_WRITE_TOKEN: "x" }).ready, true);
+assert.equal(reelEngineReadiness({ REEL_ENGINE_ENABLED: "yes", DATABASE_URL: "x", OPENAI_API_KEY: "x", FAL_KEY: "x", BLOB_READ_WRITE_TOKEN: "x" }).ready, false, "only the explicit value true enables paid rendering");
 
 let r = await call({ method: "GET", path: "tick" });
 assert.equal(r.status, 503, "cron tick fails closed without CRON_SECRET");
@@ -33,6 +34,8 @@ assert.equal(r.headers["cache-control"], "no-store");
 
 r = await call({ method: "POST", path: "enqueue", body: { profileId: "11111111-1111-4111-8111-111111111111" } });
 assert.equal(r.status, 401, "enqueue requires a user session");
+r = await call({ method: "GET", path: "local-brief", query: { profileId: "11111111-1111-4111-8111-111111111111" } });
+assert.equal(r.status, 401, "the local brief with the profile brand requires authentication");
 r = await call({ method: "GET", path: "status", headers: { authorization: "Bearer token" }, query: { profileId: "not-a-uuid" } });
 assert.equal(r.status, 400);
 
