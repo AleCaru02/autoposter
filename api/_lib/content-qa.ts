@@ -9,6 +9,7 @@ import { runOpenAIVisualQa, type OpenAIVisualQaResult } from "./openai-visual-qa
 import { loadEditorialProfile, loadProfileBrandContext } from "./personal-brand-sources.js";
 import { normalizeBrandVisualIdentity } from "./brand-visual-identity.js";
 import { evaluateFeedCoherence } from "./feed-coherence.js";
+import { isLinkedInTextPost } from "./social-platform-strategy.js";
 import type { EditorialMemorySnapshot } from "./editorial-memory.js";
 import type { ContentSubject } from "./subject-strategy.js";
 
@@ -406,10 +407,11 @@ async function loadInputs(sql: Sql, profileId: string, contentId: string, varian
  * An asset with PENDING quality still proceeds: the actual visual QA decides PASS.
  */
 export function contentQaMediaPreflight(
-  variant: Pick<VariantRow, "format" | "image_asset_id"> & { video_asset_id?: string | null },
+  variant: Pick<VariantRow, "format" | "image_asset_id"> & Partial<Pick<VariantRow, "provider" | "visual_brief" | "video_asset_id">>,
   slides: Array<Pick<SlideRow, "position" | "asset_id">>,
   assets: Array<Pick<AssetRow, "id" | "width" | "height"> & Partial<Pick<AssetRow, "kind" | "mime_type" | "quality_status" | "identity_status" | "storage_url">>>,
 ): string | null {
+  if (isLinkedInTextPost(variant)) return null;
   const byId = new Map(assets.map((asset) => [asset.id, asset]));
   if (variant.format === "CAROUSEL") {
     if (slides.length < 4 || slides.length > 10) return "CONTENT_QA_CAROUSEL_INCOMPLETE";
@@ -613,7 +615,8 @@ export async function runContentQa(input: {
     });
 
     const visualEvents:Array<{operation:string;model:string;inputTokens:number;outputTokens:number;costUsd:number;metadata?:Record<string,unknown>}>= [];
-    let globalVisualStatus:ContentQaDimensionStatus="FAIL";
+    const textOnly=isLinkedInTextPost(variant);
+    let globalVisualStatus:ContentQaDimensionStatus=textOnly?"SKIP":"FAIL";
     let variantVisualResult:OpenAIVisualQaResult|null=null;
     let variantIdentityStatus:ContentQaDimensionStatus="SKIP";
 
@@ -726,6 +729,7 @@ export async function runContentQa(input: {
     ` as unknown as Array<{snapshot:EditorialMemorySnapshot}>;
     const feedCoherence=evaluateFeedCoherence({
       profileType:profile.profile_type,
+      textOnly,
       subject:item.subject_strategy,
       visualArchetype:item.visual_archetype,
       pillar:item.pillar,
@@ -753,7 +757,7 @@ export async function runContentQa(input: {
     const reasons=[
       ...editorialQa.reasons,
       duplicate?`Duplicate QA: similarità ${duplicate.score.toFixed(3)} con contenuto precedente`:"",
-      globalVisualStatus!=="PASS"?"Visual QA non superato o asset/formato non valido.":"",
+      globalVisualStatus!=="PASS"&&globalVisualStatus!=="SKIP"?"Visual QA non superato o asset/formato non valido.":"",
       globalFactStatus==="NEEDS_SOURCE"?"Fact QA: una o più claim richiedono una fonte verificabile.":"",
       globalFactStatus==="FAIL"?"Fact QA: una o più claim risultano non supportate o contraddette.":"",
       ...feedCoherence.reasons.map((reason)=>`Feed coherence: ${reason}`),

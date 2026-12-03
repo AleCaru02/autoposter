@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { ManualGenerationError, friendlyGenerationError, manualGenerationFingerprint, requestManualContent, requestManualContentStatus } from "../src/features/content/manual-content-generation.js";
+import { createWrittenDraft, writtenDraftProblem } from "../src/features/content/written-draft.js";
+
+const written = createWrittenDraft({ topic: "Una scelta di progetto", providers: ["LINKEDIN"], format: "POST" });
+assert.ok(writtenDraftProblem(written), "empty written drafts cannot be saved");
+written.variants[0].caption = "Ho tolto un passaggio nell’editor dopo aver osservato dove ci si fermava.";
+assert.equal(writtenDraftProblem(written), null);
+assert.equal(written.variants[0].visualBrief, "", "a manually written LinkedIn post starts as text-only");
+assert.throws(() => createWrittenDraft({ topic: "Progetti", providers: ["LINKEDIN"], format: "STORY" }));
+const carousel = createWrittenDraft({ topic: "Un processo", providers: ["INSTAGRAM"], format: "CAROUSEL" });
+assert.equal(carousel.variants[0].carouselSlides?.length, 4);
+assert.ok(writtenDraftProblem(carousel), "every written carousel slide needs a title");
 
 const baseRequest = {
   profileId: "11111111-1111-4111-8111-111111111111",
