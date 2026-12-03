@@ -52,10 +52,12 @@ const STRATEGIES: Record<SocialPlatform, SocialPlatformStrategy> = {
     label: "LinkedIn",
     copy: [
       "Taglio professionale e business: insight, esperienza, analisi, processo, decisioni e implicazioni pratiche.",
-      "Apri con una tesi o osservazione professionale, non con formule da engagement tipiche di Instagram.",
-      "Usa paragrafi strutturati e leggibili; sviluppa il ragionamento con concretezza senza tono accademico o burocratico.",
+      "Apri con una scelta, un risultato verificato o un dettaglio concreto che fa capire subito la tesi.",
+      "Costruisci il post attorno a un episodio, un esempio dichiaratamente illustrativo o un trade-off verificabile. Spiega perché cambia una decisione.",
+      "Per il profilo personale usa la prima persona soltanto per esperienze confermate dal profilo o dal brief. Tieni fuori dal testo gli argomenti esclusi dal brand, anche nei riferimenti indiretti.",
+      "Scrivi paragrafi brevi. Una checklist generica senza il punto di vista dell’autore o un esempio utile non basta.",
       "Usa pochissimi hashtag, strettamente pertinenti; non usare liste di hashtag da social consumer.",
-      "CTA orientate a discussione professionale, confronto, approfondimento o contatto business.",
+      "Chiudi con un’applicazione concreta o una domanda specifica per una discussione professionale. Usa il contatto commerciale solo per obiettivi esplicitamente commerciali.",
       "Evita slang, urgenza artificiale, emoji decorative e formule tipo 'salva questo post' salvo reale coerenza con il contenuto.",
     ],
     visual: [
@@ -129,6 +131,10 @@ function copyTokens(value: string) {
       .split(/[^a-z0-9]+/)
       .filter((token) => token.length >= 3)
   );
+}
+
+export function isLinkedInTextPost(variant: { provider?: string; format: string; image_asset_id?: string | null; visual_brief?: string | null }) {
+  return variant.provider === "LINKEDIN" && variant.format === "POST" && !variant.image_asset_id && !variant.visual_brief?.trim();
 }
 
 export function crossPlatformCopySimilarity(a: string, b: string) {

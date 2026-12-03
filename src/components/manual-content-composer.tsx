@@ -19,6 +19,7 @@ import { loadPersonalBrandSources, type PersonalBrandSourceRow } from "../featur
 import type { Profile, ProfileType } from "../features/profiles/profile-context";
 import { authenticatedApiToken } from "../lib/auth-token";
 import { applyInstagramRecipe, INSTAGRAM_RECIPES, instagramDraftPreflight } from "../features/content/instagram-creator-toolkit";
+import { createWrittenDraft, writtenDraftProblem, WRITTEN_DRAFT_SUMMARY } from "../features/content/written-draft";
 
 type ComposerStatus = "IDLE" | "GENERATING" | "READY" | "SAVING" | "SAVED";
 type PendingOperation = { fingerprint: string; id: string; request: ManualGenerationRequest };
@@ -360,6 +361,8 @@ export function ManualContentComposer(props: { profileId: string; profileName: s
 
   async function save() {
     if (!content) return;
+    const problem = writtenDraftProblem(content);
+    if (problem) { setError(problem); return; }
     setStatus("SAVING");
     setError(null);
     try {
@@ -368,6 +371,19 @@ export function ManualContentComposer(props: { profileId: string; profileName: s
     } catch (reason) {
       setStatus("READY");
       setError(reason instanceof Error ? reason.message : "Salvataggio non riuscito.");
+    }
+  }
+
+  function startWriting() {
+    try {
+      const written = createWrittenDraft({ topic, providers, format });
+      operation.current = null;
+      setContent(written);
+      setEditorialContext(null);
+      setStatus("READY");
+      setError(null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Impossibile creare la bozza.");
     }
   }
 
@@ -389,7 +405,7 @@ export function ManualContentComposer(props: { profileId: string; profileName: s
   }
 
   return <section className="panel manual-composer" aria-labelledby="manual-composer-title">
-    <div className="manual-composer-heading"><div><p className="eyebrow">Creazione guidata</p><h2 id="manual-composer-title">Crea un contenuto ora</h2><p>Scegli tema, social e formato. Il copy userà il brand e le informazioni confermate del sito di {props.profileName}.</p></div><Sparkles size={23} /></div>
+    <div className="manual-composer-heading"><div><p className="eyebrow">Creazione contenuti</p><h2 id="manual-composer-title">Crea un contenuto ora</h2><p>Scegli tema, social e formato. Puoi scrivere direttamente una bozza o generare una proposta guidata per {props.profileName}.</p></div><Sparkles size={23} /></div>
     <div className="manual-composer-form">
       {props.profileType === "PERSONAL_BRAND" && <label className="full">Dati da usare <span>(opzionale)</span><select disabled={generating} value={sourceKey} onChange={(event) => { setSourceKey(event.target.value); clearGenerated(); }}><option value="">Solo {props.profileName}: sito, brand e informazioni aggiuntive</option>{activeSources.map((row) => { const profile = props.profiles.find((item) => item.id === row.source_profile_id); const key = `${row.source_profile_id}::${row.pillar}`; return <option key={row.id} value={key}>Aggiungi fatti verificati da {profile?.name ?? "attività collegata"}</option>; })}</select></label>}
       <label className="full">Di cosa vuoi parlare?<textarea disabled={generating} rows={3} value={topic} maxLength={1000} placeholder="Es. Tre errori da evitare quando si affitta una casa" onChange={(event) => { setTopic(event.target.value); clearGenerated(); }} /></label>
@@ -412,14 +428,17 @@ export function ManualContentComposer(props: { profileId: string; profileName: s
       <fieldset className="full" disabled={generating}><legend>Formato</legend><div className="manual-choice-grid formats"><label className={format === "POST" ? "selected" : ""}><input type="radio" name="manual-format" checked={format === "POST"} onChange={() => { setFormat("POST"); clearGenerated(); }} /><span>Post</span></label><label className={format === "STORY" ? "selected" : ""}><input type="radio" name="manual-format" checked={format === "STORY"} onChange={() => { setFormat("STORY"); clearGenerated(); }} /><span>Storia</span></label><label className={format === "CAROUSEL" ? "selected" : ""}><input type="radio" name="manual-format" checked={format === "CAROUSEL"} onChange={() => { setFormat("CAROUSEL"); clearGenerated(); }} /><span>Carosello</span></label></div></fieldset>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
-    {!content && <button className="primary-button manual-generate" type="button" disabled={generating} onClick={() => void generate()}>{generating ? <><LoaderCircle className="spin" size={17} /> Creazione in corso…</> : <><Sparkles size={17} /> Genera contenuto</>}</button>}
+    {!content && <div className="manual-start-actions">
+      <button className="primary-button" type="button" disabled={generating} onClick={startWriting}>Scrivi una bozza</button>
+      <button className="secondary-button" type="button" disabled={generating} onClick={() => void generate()}>{generating ? <><LoaderCircle className="spin" size={17} /> Creazione in corso…</> : <><Sparkles size={17} /> Genera con AI</>}</button>
+    </div>}
     {generating && <div className="manual-generation-progress" aria-live="polite" aria-label="Avanzamento creazione contenuto">
       <div className="manual-generation-progress-head"><span>{progressLabel(progress.stage)}</span><strong>{progress.percent}%</strong></div>
       <div className="manual-generation-progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}><span style={{ width: `${progress.percent}%` }} /></div>
       <p>Puoi aprire Calendario o altre sezioni: la creazione continua e, tornando qui, ritrovi richiesta e avanzamento.</p>
     </div>}
     {content && <div className="manual-result" aria-live="polite">
-      <div className="manual-result-summary"><div><small>PROPOSTA EDITORIALE</small><h3>{content.editorialTopic}</h3><p>{content.editorialAngle}</p></div><span>{content.variants.length} {content.variants.length === 1 ? "variante" : "varianti"}</span></div>
+      <div className="manual-result-summary"><div><small>{content.strategySummary === WRITTEN_DRAFT_SUMMARY ? "BOZZA SCRITTA" : "PROPOSTA EDITORIALE"}</small><h3>{content.editorialTopic}</h3>{content.editorialAngle !== content.editorialTopic && <p>{content.editorialAngle}</p>}</div><span>{content.variants.length} {content.variants.length === 1 ? "variante" : "varianti"}</span></div>
       {(editorialContext?.sourceIntelligence?.uiSources?.length ?? editorialContext?.externalSources?.length ?? 0) > 0 && <details className="manual-source-proof">
         <summary>Fonti verificate · {editorialContext?.sourceIntelligence?.auditSources?.length ?? editorialContext?.externalSources?.length ?? 0}</summary>
         {(editorialContext?.sourceIntelligence?.claims?.length ?? 0) > 0 && <div className="manual-source-claims">
@@ -470,7 +489,7 @@ export function ManualContentComposer(props: { profileId: string; profileName: s
           </section>)}
         </div>}
       </article>)}</div>
-      <div className="manual-result-actions">{status === "SAVED" ? <><span className="manual-saved"><Check size={16} /> Salvato nelle Revisioni</span><NavLink className="primary-button" to="/app/approvazioni">Aggiungi immagine e approva <ArrowRight size={16} /></NavLink></> : <><button className="secondary-button" type="button" disabled={status === "SAVING"} onClick={() => clearGenerated()}>Cambia richiesta</button><button className="primary-button" type="button" disabled={status === "SAVING"} onClick={() => void save()}>{status === "SAVING" ? <><LoaderCircle className="spin" size={16} /> Salvataggio…</> : "Salva per la revisione"}</button></>}</div>
+      <div className="manual-result-actions">{status === "SAVED" ? <><span className="manual-saved"><Check size={16} /> Salvato nelle Revisioni</span><NavLink className="primary-button" to="/app/approvazioni">Apri Revisioni <ArrowRight size={16} /></NavLink></> : <><button className="secondary-button" type="button" disabled={status === "SAVING"} onClick={() => clearGenerated()}>Cambia richiesta</button><button className="primary-button" type="button" disabled={status === "SAVING"} onClick={() => void save()}>{status === "SAVING" ? <><LoaderCircle className="spin" size={16} /> Salvataggio…</> : "Salva per la revisione"}</button></>}</div>
     </div>}
   </section>;
 }

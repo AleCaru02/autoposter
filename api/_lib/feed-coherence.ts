@@ -23,6 +23,7 @@ function memoryCount(rows: Array<{ value: string; count: number }> | undefined, 
 
 export function evaluateFeedCoherence(input: {
   profileType: ProfileType;
+  textOnly?: boolean;
   subject: ContentSubject | null;
   visualArchetype: string | null;
   pillar: string | null;
@@ -35,9 +36,9 @@ export function evaluateFeedCoherence(input: {
   memory: EditorialMemorySnapshot | null;
 }): FeedCoherenceResult {
   const reasons:string[]=[];
-  const subject=input.subject;
+  const subject=input.textOnly ? null : input.subject;
   const subjectRecent=memoryCount(input.memory?.recent.subjects,subject);
-  const visualRecent=memoryCount(input.memory?.recent.visualArchetypes,input.visualArchetype);
+  const visualRecent=input.textOnly ? 0 : memoryCount(input.memory?.recent.visualArchetypes,input.visualArchetype);
   const pillarRecent=memoryCount(input.memory?.recent.pillars,input.pillar);
 
   const profileTypeFit=input.profileType==="PERSONAL_BRAND"
@@ -45,7 +46,7 @@ export function evaluateFeedCoherence(input: {
     : subject!=="CANONICAL_PERSON";
   if(!profileTypeFit) reasons.push(input.profileType==="PERSONAL_BRAND"?"PERSONAL_BRAND_GENERIC_PERSON_NOT_ALLOWED":"BUSINESS_CANONICAL_PERSON_NOT_ALLOWED");
 
-  const subjectFit=subject!==null;
+  const subjectFit=input.textOnly === true || subject!==null;
   if(!subjectFit) reasons.push("SUBJECT_STRATEGY_MISSING");
 
   let canonicalIdentity=true;

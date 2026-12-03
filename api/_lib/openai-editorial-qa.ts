@@ -118,6 +118,10 @@ export async function runOpenAIEditorialQA(input: {
         "Non bocciare per preferenze stilistiche minori: BLOCK solo per problemi materiali che rendono rischiosa o scadente la pubblicazione automatica.",
         "Il fit piattaforma deve rispettare la strategia nativa seguente; non approvare una semplice riscrittura cross-platform:",
         platformCopyStrategyPrompt(input.provider),
+        ...(input.provider === "LINKEDIN" ? [
+          "Per LinkedIn, copyQuality è FAIL se il post rimane una checklist intercambiabile, priva di una scelta argomentata, di un episodio confermato o di un esempio dichiaratamente illustrativo.",
+          "Per LinkedIn, segnala esperienze personali inventate, argomenti esclusi dal brand e chiusure commerciali generiche quando l’obiettivo è editoriale.",
+        ] : []),
         "Per Story richiedi brevità e leggibilità mobile. Se il formato non è realmente coerente o supportabile sul canale, platformFit/formatFit devono fallire invece di fingere equivalenza.",
         "Per CAROUSEL restituisci una slideCheck per ogni slide ricevuta, nello stesso ordine. Ogni slide deve avere un solo compito, copy leggibile, coerenza di brand e fit piattaforma. Per formati non CAROUSEL restituisci slideChecks vuoto.",
         "Se Fact-check è stato eseguito e non risulta PASS, verdict deve essere BLOCK.",

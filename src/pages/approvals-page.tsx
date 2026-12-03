@@ -19,6 +19,7 @@ import { NavLink } from "react-router-dom";
 import { CustomerWorkflowJourney } from "../components/customer-workflow-journey";
 import { ReelVariantPreview } from "../components/reel-variant-preview";
 import { buildEditorialDecisionRecord } from "../../api/_lib/editorial-decision-record";
+import { isLinkedInTextPost } from "../../api/_lib/social-platform-strategy";
 
 type DraftFields = {
   hook: string;
@@ -432,6 +433,7 @@ export function ApprovalsPage() {
           <div className="approval-variants">
             {itemVariants.map((variant) => {
               const draft = drafts[variant.id] ?? draftFromVariant(variant);
+              const textOnly = isLinkedInTextPost({ ...variant, visual_brief: draft.visualBrief });
               const asset = variant.image_asset_id ? assetMap.get(variant.image_asset_id) : undefined;
               const slides = slidesByVariant.get(variant.id) ?? [];
               const carouselReady = variant.format !== "CAROUSEL" || (slides.length >= 4 && slides.length <= 10 && slides.every((slide) => slide.asset_id && slide.qa_status === "PASS"));
@@ -486,7 +488,7 @@ export function ApprovalsPage() {
                         {label}
                       </label>)}
                     </fieldset>}
-                  </> : asset ? <figure className="approval-image"><img src={asset.storage_url} alt={draft.altText || "Immagine generata"} /><figcaption>Immagine salvata · {asset.source}</figcaption></figure> : <div className="no-image-state">Nessuna immagine salvata per questa variante.</div>}
+                  </> : asset ? <figure className="approval-image"><img src={asset.storage_url} alt={draft.altText || "Immagine generata"} /><figcaption>Immagine salvata · {asset.source}</figcaption></figure> : <div className="no-image-state">{textOnly ? "Post testuale LinkedIn" : "Nessuna immagine salvata per questa variante."}</div>}
                   {variant.visual_generation_status === "FAIL" && <p className="manual-warning">{visualGenerationErrorMessage(variant.visual_generation_error)}</p>}
                 </>}
                 {variant.provider === "INSTAGRAM" && <details className="decision-record">
@@ -528,7 +530,7 @@ export function ApprovalsPage() {
                 </details>
                 <details className="decision-record"><summary>Perché questa scelta</summary><p>{decision.summary}</p><dl>{decision.entries.map((entry) => <div key={entry.label}><dt>{entry.label}</dt><dd className={`decision-${entry.state.toLowerCase()}`}>{entry.detail}</dd></div>)}</dl></details>
                 <div className="approval-actions">
-                  {variant.format !== "CAROUSEL" && variant.format !== "REEL" && <button className="secondary-button" type="button" disabled={busy[`image-${variant.id}`] || variant.visual_generation_status === "GENERATING"} onClick={() => void generateImage(variant)}><ImageIcon size={16} /> {busy[`image-${variant.id}`] || variant.visual_generation_status === "GENERATING" ? "Generazione visuale…" : variant.visual_generation_status === "FAIL" ? "Riprova visuale" : asset ? "Rigenera immagine" : "Genera immagine"}</button>}
+                  {!textOnly && variant.format !== "CAROUSEL" && variant.format !== "REEL" && <button className="secondary-button" type="button" disabled={busy[`image-${variant.id}`] || variant.visual_generation_status === "GENERATING"} onClick={() => void generateImage(variant)}><ImageIcon size={16} /> {busy[`image-${variant.id}`] || variant.visual_generation_status === "GENERATING" ? "Generazione visuale…" : variant.visual_generation_status === "FAIL" ? "Riprova visuale" : asset ? "Rigenera immagine" : "Genera immagine"}</button>}
                   <button className="secondary-button" type="button" disabled={busy[`qa-${variant.id}`] || currentSaveStatus === "SAVING" || currentSaveStatus === "WAITING"} onClick={() => void runQa(variant)}><CheckCircle2 size={16} /> {busy[`qa-${variant.id}`] ? "QA in corso…" : variant.qa_status === "PASS" ? "Riesegui QA" : "Esegui QA"}</button>
                   <button className="approval-button approve" type="button" disabled={busy[`approval-${variant.id}`] || currentSaveStatus === "SAVING" || !carouselReady || !reelReady || variant.qa_status !== "PASS"} onClick={() => void approve(variant, "APPROVED")}><Check size={16} /> Approva</button>
                   <button className="approval-button changes" type="button" disabled={busy[`approval-${variant.id}`] || currentSaveStatus === "SAVING"} onClick={() => void approve(variant, "CHANGES_REQUESTED")}><X size={16} /> Rifiuta</button>
