@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowDown, ArrowRight, CalendarDays, Check, CheckCircle2, FileText, Globe2, Layers3, Send } from "lucide-react";
+import { ArrowDown, ArrowRight, CalendarDays, Check, CheckCircle2, Facebook, FileText, Instagram, Linkedin, MapPin, Send } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { authenticatedApiToken } from "../lib/auth-token";
 import { isPlanKey, monthlyPrice, plans, type MonthlyPrices } from "../features/billing/plans";
@@ -9,6 +9,43 @@ import "./commercial-page.css";
 type Catalog = { mode: "test" | "live" | null; prices: MonthlyPrices };
 type Subscription = { active: boolean; canManage: boolean; existingWorkspace: boolean; plan: string | null; requestedQuote: boolean; offerCents: number | null };
 const emptyCatalog: Catalog = { mode: null, prices: {} };
+
+const productSteps = [
+  {
+    label: "Piano editoriale",
+    title: "Decidi che cosa raccontare.",
+    description: "Parti dalle informazioni del sito e dal brief del tuo brand. Il piano propone argomenti distinti per canale, come mostrare su Instagram il percorso dal primo schizzo al progetto.",
+    image: "/piano-social/piano.webp",
+    height: 642,
+    alt: "Piano editoriale di Autoposter con due argomenti, il canale, il formato e l’obiettivo di ciascuno",
+    icon: FileText,
+  },
+  {
+    label: "Revisione",
+    title: "Dai alle bozze la tua voce.",
+    description: "Apri un contenuto, modifica il testo e rivedi la proposta visiva. Puoi chiedere modifiche prima di approvarlo.",
+    image: "/piano-social/revisione.webp",
+    height: 627,
+    alt: "Schermata Revisioni di Autoposter con un post Facebook e i campi per apertura, testo e invito all’azione",
+    icon: CheckCircle2,
+  },
+  {
+    label: "Calendario",
+    title: "Scegli quando fare uscire il post.",
+    description: "Metti le bozze approvate in calendario e controlla lo stato di ogni uscita. I risultati compaiono quando il canale restituisce le metriche.",
+    image: "/piano-social/calendario.webp",
+    height: 594,
+    alt: "Calendario settimanale di Autoposter con un contenuto Facebook in attesa, indicato come simulazione",
+    icon: CalendarDays,
+  },
+] as const;
+
+const commonQuestions = [
+  { title: "Posso usarlo se non ho un sito?", body: "Sì. Puoi descrivere nel brief chi sei, cosa fai, a chi ti rivolgi e quali temi vuoi trattare. Il sito, se lo colleghi, aggiunge informazioni a quel contesto." },
+  { title: "Posso dare a LinkedIn una voce diversa?", body: "Sì. Nel brief indica cosa vuoi raccontare sul profilo personale, come vuoi scrivere e quali argomenti escludere. Prima di programmare un post puoi rileggerlo e modificarlo in Revisione." },
+  { title: "Cosa succede dopo l’abbonamento?", body: "Dopo la conferma del pagamento puoi creare le attività incluse nel piano. Per ciascuna configuri sito, identità visiva e account social. Le connessioni e le funzioni di pubblicazione dipendono dalle autorizzazioni dei canali." },
+  { title: "Come si gestisce il rinnovo?", body: "I piani prevedono un canone mensile. Quando gli abbonamenti saranno aperti, potrai gestire metodo di pagamento e cancellazione dal portale Stripe." },
+] as const;
 
 function useCatalog() {
   const [catalog, setCatalog] = useState(emptyCatalog);
@@ -24,6 +61,9 @@ function useCatalog() {
 
 export function CommercialPage() {
   const catalog = useCatalog();
+  const [activeStep, setActiveStep] = useState(0);
+  const step = productSteps[activeStep];
+  const hasPrices = Object.keys(catalog.prices).length > 0;
   useEffect(() => {
     const previous = document.title;
     document.title = "Piano Social | Pianifica, rivedi e organizza i tuoi contenuti";
@@ -32,36 +72,63 @@ export function CommercialPage() {
   return <main className="commercial-page">
     <header className="commercial-header commercial-frame">
       <a className="commercial-logo" href="#inizio"><span><Send size={20} aria-hidden="true" /></span>Piano Social</a>
-      <nav aria-label="Navigazione del servizio"><a href="#come-funziona">Come funziona</a><a href="#piani">Piani</a><Link to="/login" onClick={clearPurchase}>Accedi</Link></nav>
+      <nav aria-label="Navigazione del servizio"><a href="#come-funziona">Il prodotto</a><a href="#piani">Piani</a><Link className="commercial-login" to="/login" onClick={clearPurchase}>Accedi <ArrowRight size={14} aria-hidden="true" /></Link></nav>
     </header>
     <section className="commercial-hero commercial-frame" id="inizio">
-      <div>
-        <h1>Un piano per i social.<br /><em>Spazio per la tua voce.</em></h1>
-        <p>Collega il sito e i tuoi social, definisci cosa vuoi raccontare e prepara un piano editoriale con l’AI. Rivedi le bozze e organizza le uscite dal calendario.</p>
-        <a className="commercial-button" href="#piani">Confronta i piani <ArrowDown size={17} aria-hidden="true" /></a>
+      <div className="commercial-hero-copy">
+        <h1>Dal tuo sito a un <em>piano social.</em></h1>
+        <p>Per professionisti e team che gestiscono uno o più brand. Prepara contenuti con l’AI, correggi le bozze e programma le uscite da un solo posto.</p>
+        <a className="commercial-button" href="#come-funziona">Guarda come funziona <ArrowDown size={17} aria-hidden="true" /></a>
       </div>
-      <figure className="commercial-example" aria-label="Esempio illustrativo di un flusso editoriale">
-        <figcaption>Esempio di piano editoriale</figcaption>
-        <div className="commercial-example-heading"><div><span>Studio di architettura</span><strong>La prossima settimana</strong></div><CalendarDays size={23} aria-hidden="true" /></div>
-        <ul>
-          <li><span><FileText size={17} aria-hidden="true" /></span><div><strong>Dal primo schizzo al progetto</strong><small>LinkedIn · Post</small></div><small>Bozza</small></li>
-          <li><span><Layers3 size={17} aria-hidden="true" /></span><div><strong>Una stanza, tre materiali</strong><small>Instagram · Carosello</small></div><small>In revisione</small></li>
-          <li><span><CalendarDays size={17} aria-hidden="true" /></span><div><strong>Visita allo studio</strong><small>Facebook · Post</small></div><small>In calendario</small></li>
-        </ul>
+      <figure className="commercial-hero-product">
+        <figcaption><FileText size={15} aria-hidden="true" /> Piano editoriale <span>Schermata demo</span></figcaption>
+        <img src={productSteps[0].image} alt={productSteps[0].alt} width={1147} height={productSteps[0].height} fetchPriority="high" />
       </figure>
     </section>
-    <section className="commercial-process commercial-frame" id="come-funziona">
-      <h2>Dal tuo sito al calendario.</h2>
-      <div className="commercial-steps">
-        <article><Globe2 aria-hidden="true" /><h3>Configura il profilo</h3><p>Aggiungi il tuo sito, il brand e gli account social compatibili. Ogni attività ha il suo spazio.</p></article>
-        <article><FileText aria-hidden="true" /><h3>Rivedi le proposte</h3><p>Parti dai temi del piano editoriale, prepara testi e immagini e controlla ogni contenuto in Revisione.</p></article>
-        <article><CalendarDays aria-hidden="true" /><h3>Organizza le uscite</h3><p>Metti i contenuti approvati in calendario e consulta i risultati quando il canale restituisce le metriche.</p></article>
+    <div className="commercial-channels commercial-frame" aria-label="Canali supportati">
+      <span>Canali supportati</span>
+      <ul>
+        <li><Instagram size={19} aria-hidden="true" /> Instagram</li>
+        <li><Facebook size={19} aria-hidden="true" /> Facebook</li>
+        <li><Linkedin size={19} aria-hidden="true" /> LinkedIn</li>
+        <li><MapPin size={19} aria-hidden="true" /> Google Business Profile</li>
+      </ul>
+    </div>
+    <section className="commercial-process commercial-frame" id="come-funziona" aria-labelledby="product-heading">
+      <header className="commercial-section-head">
+        <h2 id="product-heading">Segui un contenuto, dall’idea all’uscita.</h2>
+        <p>Guarda come lavorerebbe Studio Marea, un’attività dimostrativa, nelle schermate di Autoposter.</p>
+      </header>
+      <div className="commercial-walkthrough">
+        <div className="commercial-walkthrough-controls" role="group" aria-label="Scegli la schermata del prodotto">
+          {productSteps.map(({ label, icon: Icon }, index) => <button key={label} type="button" aria-pressed={index === activeStep} aria-controls="commercial-product-preview" onClick={() => setActiveStep(index)}>
+            <Icon size={18} aria-hidden="true" /> {label}
+          </button>)}
+        </div>
+        <div className="commercial-demo" id="commercial-product-preview">
+          <div className="commercial-demo-copy" aria-live="polite">
+            <h3>{step.title}</h3>
+            <p>{step.description}</p>
+          </div>
+          <div className="commercial-demo-image">
+            <img src={step.image} alt={step.alt} width={1147} height={step.height} loading="lazy" decoding="async" />
+          </div>
+        </div>
+      </div>
+    </section>
+    <section className="commercial-fit commercial-frame" aria-labelledby="commercial-fit-heading">
+      <h2 id="commercial-fit-heading">Ogni profilo ha la sua voce.</h2>
+      <div>
+        <article><h3>Per la tua attività</h3><p>Racconta servizi, lavori e risposte alle domande dei clienti, partendo dal tuo sito.</p></article>
+        <article><h3>Per il tuo personal brand</h3><p>Decidi cosa condividere su LinkedIn, quali esperienze raccontare e quali dettagli lasciare privati.</p></article>
+        <article><h3>Per chi gestisce più brand</h3><p>Organizza attività, identità visive e calendari separati nello stesso account.</p></article>
       </div>
     </section>
     <section className="commercial-pricing commercial-frame" id="piani">
       <h2>Tre piani mensili.</h2>
       <p>Ogni piano include brand, piano editoriale, revisione e calendario. Le generazioni indicate sono mensili per attività.</p>
       {catalog.mode === "test" && <p className="commercial-preview-note">Ambiente di prova Stripe. I checkout non addebitano denaro.</p>}
+      {!hasPrices && <p className="commercial-preview-note">Gli abbonamenti sono in preparazione. Puoi già chiedere un preventivo.</p>}
       <div className="commercial-plans">
         {plans.map((plan) => {
           const price = catalog.prices[plan.key];
@@ -73,12 +140,15 @@ export function CommercialPage() {
               <li><Check size={16} aria-hidden="true" />{plan.texts} generazioni di testo</li>
               <li><Check size={16} aria-hidden="true" />{plan.images} generazioni di immagini</li>
             </ul>
-            {price ? <Link className="commercial-button" to={`/abbonamento?piano=${plan.key}`} onClick={() => selectPurchase(plan.key)}>Scegli {plan.name} <ArrowRight size={16} aria-hidden="true" /></Link>
-              : <span className="commercial-plan-status">Apertura abbonamenti in preparazione</span>}
+            {price && <Link className="commercial-button" to={`/abbonamento?piano=${plan.key}`} onClick={() => selectPurchase(plan.key)}>Scegli {plan.name} <ArrowRight size={16} aria-hidden="true" /></Link>}
           </article>;
         })}
       </div>
       <aside className="commercial-custom"><div><h3>Su misura</h3><p>Raccontaci quanti brand gestisci e quali servizi ti servono per ricevere un preventivo personalizzato.</p></div><Link className="commercial-button" to="/abbonamento?piano=su-misura" onClick={() => selectPurchase("su-misura")}>Richiedi un preventivo <ArrowRight size={16} aria-hidden="true" /></Link></aside>
+    </section>
+    <section className="commercial-faq commercial-frame" aria-labelledby="commercial-faq-heading">
+      <h2 id="commercial-faq-heading">Prima di iniziare.</h2>
+      <div>{commonQuestions.map(({ title, body }) => <details key={title}><summary>{title}</summary><p>{body}</p></details>)}</div>
     </section>
     <footer className="commercial-footer commercial-frame"><strong>Piano Social</strong><nav aria-label="Informazioni legali"><Link to="/privacy">Privacy</Link><Link to="/termini">Termini</Link><Link to="/login" onClick={clearPurchase}>Accedi</Link></nav></footer>
   </main>;

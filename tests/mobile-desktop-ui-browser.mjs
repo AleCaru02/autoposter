@@ -609,8 +609,36 @@ async function verifyCommercialPreview(browser) {
       await page.getByRole("link", { name: "Scegli Crescita" }).waitFor();
       assert.equal(await page.locator(".commercial-plan").count(), 3);
       await assertNoDocumentOverflow(page, "landing " + viewport.width);
+      const heroImage = page.locator(".commercial-hero-product img");
+      await heroImage.evaluate((node) => node.decode());
+      await page.getByRole("link", { name: "Guarda come funziona" }).click();
+      const preview = page.locator("#commercial-product-preview");
+      for (const [label, title, asset] of [
+        ["Revisione", "Dai alle bozze la tua voce.", "revisione"],
+        ["Calendario", "Scegli quando fare uscire il post.", "calendario"],
+        ["Piano editoriale", "Decidi che cosa raccontare.", "piano"],
+      ]) {
+        const button = page.getByRole("button", { name: label, exact: true });
+        await button.focus();
+        await page.keyboard.press("Enter");
+        assert.equal(await button.getAttribute("aria-pressed"), "true");
+        await preview.getByRole("heading", { name: title, exact: true }).waitFor();
+        const demoImage = preview.locator("img");
+        const imagePath = `/piano-social/${asset}.webp`;
+        assert.equal(await demoImage.getAttribute("src"), imagePath);
+        await demoImage.scrollIntoViewIfNeeded();
+        await page.waitForFunction((path) => {
+          const element = document.querySelector("#commercial-product-preview img");
+          return element?.complete && element.naturalWidth > 0 && element.currentSrc.endsWith(path);
+        }, imagePath, { timeout: 8000 });
+      }
+      const faq = page.locator(".commercial-faq summary").filter({ hasText: "Posso usarlo se non ho un sito?" });
+      await faq.click();
+      await page.getByText("Sì. Puoi descrivere nel brief chi sei", { exact: false }).waitFor();
+      await faq.click();
       if (process.env.UI_QA_SCREENSHOTS === "1" && viewport.width !== 320) {
         mkdirSync("qa-artifacts", { recursive: true });
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
         await page.screenshot({ path: `qa-artifacts/piano-social-${viewport.width}.png`, fullPage: true, animations: "disabled" });
       }
       await page.getByRole("link", { name: "Scegli Crescita" }).click();
