@@ -361,6 +361,7 @@ def lock_and_key():
     pilot = disc("Indicatore di apertura", (.62, -.134, 1.19), .037, .025, signal, True)
     rise(pilot, .77)
     aim = camera([(0, (3.80, -5.15, 3.36)), (1, (3.02, -4.56, 2.86))], (.35, -.50, 1.56), 58)
+    keys(scene.camera.data, "lens", [(0, 47), (.40, 54), (1, 58)])
     keys(aim, "location", [(0, (.09, -.75, 1.55)), (1, (.55, -.34, 1.56))], linear=True)
 
 
