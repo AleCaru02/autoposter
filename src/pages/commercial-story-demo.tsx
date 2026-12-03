@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { ArrowUpRight, Check, Facebook, Instagram, Linkedin, Pencil, RotateCcw } from "lucide-react";
+import { ArrowUpRight, CalendarDays, Check, ChevronRight, Facebook, Instagram, Linkedin, Pencil, RotateCcw } from "lucide-react";
 
-export const demoStoryImage = "/piano-social/studio-marea.webp";
-export const demoStoryAlt = "Stanza color avorio con arco, scrivania in legno e luce che attraversa il pavimento";
+const demoStoryImage = "/piano-social/studio-marea.webp";
+const demoStoryAlt = "Stanza color avorio con arco, scrivania in legno e luce che attraversa il pavimento";
 
 const demoSlides = [
   { image: demoStoryImage, alt: demoStoryAlt, title: "Progettare con la luce" },
@@ -12,6 +12,8 @@ const demoSlides = [
 const demoChannels = [
   {
     name: "Instagram",
+    day: "Lun",
+    topic: "La luce nello spazio",
     format: "Carosello",
     intent: "Mostrare",
     title: "La luce ridisegna la stanza.",
@@ -20,6 +22,8 @@ const demoChannels = [
   },
   {
     name: "LinkedIn",
+    day: "Mer",
+    topic: "Una scelta di progetto",
     format: "Racconto professionale",
     intent: "Spiegare una scelta",
     title: "Prima della pianta guardiamo come entra la luce.",
@@ -28,6 +32,8 @@ const demoChannels = [
   },
   {
     name: "Facebook",
+    day: "Ven",
+    topic: "Una domanda alla community",
     format: "Post per la community",
     intent: "Aprire un dialogo",
     title: "Come useresti questo angolo?",
@@ -35,6 +41,38 @@ const demoChannels = [
     icon: Facebook,
   },
 ] as const;
+
+export function CommercialWeekPreview() {
+  const [active, setActive] = useState(0);
+  const channel = demoChannels[active];
+
+  return <section className="commercial-week" aria-labelledby="commercial-week-title">
+    <header className="commercial-week-heading">
+      <div>
+        <p>Studio Marea · Piano dimostrativo</p>
+        <h2 id="commercial-week-title">Piano della settimana</h2>
+      </div>
+      <CalendarDays size={23} aria-hidden="true" />
+    </header>
+    <div className="commercial-week-list" role="group" aria-label="Contenuti della settimana">
+      {demoChannels.map(({ name, day, topic, icon: Icon }, index) => <button
+        key={name} type="button" aria-pressed={active === index} aria-controls="commercial-week-preview"
+        onClick={() => setActive(index)}
+      >
+        <span className="commercial-week-day">{day}</span>
+        <span className="commercial-week-topic"><strong>{topic}</strong><span><Icon size={13} aria-hidden="true" /> {name}</span></span>
+        <ChevronRight size={17} aria-hidden="true" />
+      </button>)}
+    </div>
+    <div className="commercial-week-preview" id="commercial-week-preview" aria-live="polite">
+      {channel.name === "Instagram" && <img src={demoStoryImage} alt={demoStoryAlt} width={1200} height={900} />}
+      <div>
+        <div className="commercial-week-preview-heading"><span>{channel.format}</span><span>Da rivedere</span></div>
+        <p>{channel.title}</p>
+      </div>
+    </div>
+  </section>;
+}
 
 export function CommercialStoryDemo() {
   const [slideIndex, setSlideIndex] = useState(0);

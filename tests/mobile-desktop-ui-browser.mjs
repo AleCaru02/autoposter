@@ -609,9 +609,14 @@ async function verifyCommercialPreview(browser) {
       await page.getByRole("link", { name: "Scegli Crescita" }).waitFor();
       assert.equal(await page.locator(".commercial-plan").count(), 3);
       await assertNoDocumentOverflow(page, "landing " + viewport.width);
-      const heroImage = page.locator(".commercial-hero-product img");
-      await heroImage.evaluate((node) => node.decode());
-      await page.locator(".commercial-hero-photo").evaluate((node) => node.decode());
+      await page.getByRole("heading", { name: "La tua settimana sui social.", level: 1 }).waitFor();
+      await page.locator("#commercial-week-preview img").evaluate((node) => node.decode());
+      const week = page.getByRole("group", { name: "Contenuti della settimana" });
+      const wednesdayPost = week.getByRole("button", { name: /Una scelta di progetto/ });
+      await wednesdayPost.press("Enter");
+      assert.equal(await wednesdayPost.getAttribute("aria-pressed"), "true");
+      await page.locator("#commercial-week-preview").getByText("Prima della pianta guardiamo come entra la luce.", { exact: true }).waitFor();
+      await assertNoDocumentOverflow(page, "anteprima della settimana " + viewport.width);
       await page.getByRole("link", { name: "Prova la demo", exact: true }).click();
       const story = page.locator("#prova");
       const carousel = story.locator("#commercial-story-carousel");

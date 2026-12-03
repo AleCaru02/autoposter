@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { authenticatedApiToken } from "../lib/auth-token";
 import { isPlanKey, monthlyPrice, plans, type MonthlyPrices } from "../features/billing/plans";
 import { clearPurchase, selectPurchase } from "../features/billing/purchase-intent";
-import { CommercialStoryDemo, demoStoryAlt, demoStoryImage } from "./commercial-story-demo";
+import { CommercialStoryDemo, CommercialWeekPreview } from "./commercial-story-demo";
 import "./commercial-page.css";
 
 type Catalog = { mode: "test" | "live" | null; prices: MonthlyPrices };
@@ -71,28 +71,24 @@ export function CommercialPage() {
     return () => { document.title = previous; };
   }, []);
   return <main className="commercial-page">
-    <header className="commercial-header commercial-frame">
-      <a className="commercial-logo" href="#inizio"><span><Send size={20} aria-hidden="true" /></span>Piano Social</a>
-      <nav aria-label="Navigazione del servizio"><a href="#prova">Demo</a><a href="#come-funziona">Il prodotto</a><a href="#piani">Piani</a><Link className="commercial-login" to="/login" onClick={clearPurchase}>Accedi <ArrowRight size={14} aria-hidden="true" /></Link></nav>
-    </header>
-    <section className="commercial-hero commercial-frame" id="inizio">
-      <div className="commercial-hero-copy">
-        <p className="commercial-hero-category">Pianificazione e contenuti social</p>
-        <h1>Pubblica con <em>la voce del tuo brand.</em></h1>
-        <p>Parti dal sito o dal tuo brief. Prepara idee e bozze con l’AI, adatta il messaggio a ogni canale e programma le uscite dopo averle approvate.</p>
-        <div className="commercial-hero-actions">
-          <a className="commercial-button" href="#prova">Prova la demo <ArrowDown size={17} aria-hidden="true" /></a>
-          <a href="#piani">Vedi i piani <ArrowRight size={16} aria-hidden="true" /></a>
+    <div className="commercial-intro">
+      <header className="commercial-header commercial-frame">
+        <a className="commercial-logo" href="#inizio"><span><Send size={20} aria-hidden="true" /></span>Piano Social</a>
+        <nav aria-label="Navigazione del servizio"><a href="#prova">Demo</a><a href="#come-funziona">Il prodotto</a><a href="#piani">Piani</a><Link className="commercial-login" to="/login" onClick={clearPurchase}>Accedi <ArrowRight size={14} aria-hidden="true" /></Link></nav>
+      </header>
+      <section className="commercial-hero commercial-frame" id="inizio" aria-labelledby="commercial-hero-title">
+        <div className="commercial-hero-copy">
+          <p className="commercial-hero-category">Piano editoriale e contenuti social</p>
+          <h1 id="commercial-hero-title">La tua settimana <em>sui social.</em></h1>
+          <p>Parti dal tuo sito o da un brief. Prepara bozze per ogni canale con l’AI, personalizzale e programma le uscite dopo averle approvate.</p>
+          <div className="commercial-hero-actions">
+            <a className="commercial-button" href="#prova">Prova la demo <ArrowDown size={17} aria-hidden="true" /></a>
+            <a href="#piani">Vedi i piani <ArrowRight size={16} aria-hidden="true" /></a>
+          </div>
         </div>
-      </div>
-      <div className="commercial-hero-visual">
-        <img className="commercial-hero-photo" src={demoStoryImage} alt={demoStoryAlt} width={1200} height={900} fetchPriority="high" />
-        <figure className="commercial-hero-product">
-          <figcaption><FileText size={15} aria-hidden="true" /> Piano editoriale <span>Schermata demo</span></figcaption>
-          <img src={productSteps[0].image} alt={productSteps[0].alt} width={1147} height={productSteps[0].height} />
-        </figure>
-      </div>
-    </section>
+        <CommercialWeekPreview />
+      </section>
+    </div>
     <div className="commercial-channels commercial-frame" aria-label="Canali supportati">
       <span>Canali supportati</span>
       <ul>
