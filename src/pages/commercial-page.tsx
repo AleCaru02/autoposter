@@ -14,39 +14,50 @@ const emptyCatalog: Catalog = { mode: null, prices: {} };
 const productSteps = [
   {
     label: "Piano editoriale",
-    title: "Decidi che cosa raccontare.",
-    description: "Parti dalle informazioni del sito e dal brief del tuo brand. Il piano propone argomenti distinti per canale, come mostrare su Instagram il percorso dal primo schizzo al progetto.",
+    title: "Un brief diventa un piano.",
+    description: "Indichi chi sei, chi vuoi raggiungere e i temi da trattare. Per Studio Marea, «come entra la luce» diventa un carosello pratico, il racconto di una scelta su LinkedIn e un invito alla consulenza su Google.",
+    outcome: "Per ogni uscita trovi argomento, canale, formato e obiettivo.",
     image: "/piano-social/piano.webp",
-    height: 642,
-    alt: "Piano editoriale di Autoposter con due argomenti, il canale, il formato e l’obiettivo di ciascuno",
+    height: 818,
+    alt: "Piano editoriale di Studio Marea in Autoposter con argomenti per Instagram, LinkedIn e Facebook",
     icon: FileText,
   },
   {
     label: "Revisione",
-    title: "Dai alle bozze la tua voce.",
-    description: "Apri un contenuto, modifica il testo e rivedi la proposta visiva. Puoi chiedere modifiche prima di approvarlo.",
+    title: "Rivedi il contenuto intero.",
+    description: "Rileggi l’apertura, il testo, l’invito all’azione e il visual, quando previsto. Se un passaggio suona generico, puoi riscriverlo o chiedere una revisione.",
+    outcome: "Approvi la versione che hai controllato.",
     image: "/piano-social/revisione.webp",
-    height: 627,
-    alt: "Schermata Revisioni di Autoposter con un post Facebook e i campi per apertura, testo e invito all’azione",
+    height: 628,
+    alt: "Post Facebook «Come useresti questo angolo?» in Revisione con apertura, testo e invito all’azione",
     icon: CheckCircle2,
   },
   {
     label: "Calendario",
-    title: "Scegli quando fare uscire il post.",
-    description: "Metti le bozze approvate in calendario e controlla lo stato di ogni uscita. I risultati compaiono quando il canale restituisce le metriche.",
+    title: "Dai una data ai contenuti approvati.",
+    description: "Scegli giorno, orario e account dal calendario. Controlli lo stato di ogni uscita e, dopo la pubblicazione, leggi le metriche messe a disposizione dal canale.",
+    outcome: "Sai che cosa deve uscire e quali contenuti richiedono attenzione.",
     image: "/piano-social/calendario.webp",
     height: 594,
-    alt: "Calendario settimanale di Autoposter con un contenuto Facebook in attesa, indicato come simulazione",
+    alt: "Il post Facebook «Come useresti questo angolo?» nel calendario di Autoposter, programmato in simulazione",
     icon: CalendarDays,
   },
 ] as const;
 
 const commonQuestions = [
-  { title: "Posso usarlo se non ho un sito?", body: "Sì. Puoi descrivere nel brief chi sei, cosa fai, a chi ti rivolgi e quali temi vuoi trattare. Il sito, se lo colleghi, aggiunge informazioni a quel contesto." },
+  { title: "Posso usarlo se non ho un sito?", body: "Sì. Nel brief puoi descrivere cosa fai, riportare esempi di lavori, indicare il tono e scegliere i temi da raccontare. Quando colleghi un sito, puoi usare le sue informazioni per aggiungere servizi e progetti al piano." },
+  { title: "Cosa ricevo per un singolo contenuto?", body: "Una proposta per il canale scelto con testo completo, invito all’azione quando utile e visual per i formati che lo prevedono. In Revisione puoi modificare la proposta e approvarla per il calendario." },
   { title: "Posso dare a LinkedIn una voce diversa?", body: "Sì. Nel brief indica cosa vuoi raccontare sul profilo personale, come vuoi scrivere e quali argomenti escludere. Prima di programmare un post puoi rileggerlo e modificarlo in Revisione." },
   { title: "Cosa succede dopo l’abbonamento?", body: "Dopo la conferma del pagamento puoi creare le attività incluse nel piano. Per ciascuna configuri sito, identità visiva e account social. Le connessioni e le funzioni di pubblicazione dipendono dalle autorizzazioni dei canali." },
+  { title: "Dove vedo pubblicazioni e risultati?", body: "Nel calendario trovi le uscite programmate e il loro stato. In Analytics compaiono i risultati che la piattaforma restituisce per il formato e l’account collegato." },
   { title: "Come si gestisce il rinnovo?", body: "I piani prevedono un canone mensile. Quando gli abbonamenti saranno aperti, potrai gestire metodo di pagamento e cancellazione dal portale Stripe." },
 ] as const;
+
+const planExamples = {
+  essenziale: "Per un professionista o un’attività che vuole seguire i propri canali da un solo calendario.",
+  crescita: "Per chi segue più attività e vuole tenere separati tono, contenuti e approvazioni.",
+  studio: "Per uno studio o un’agenzia che gestisce più clienti, ciascuno con il suo brand e calendario.",
+} as const;
 
 function useCatalog() {
   const [catalog, setCatalog] = useState(emptyCatalog);
@@ -74,13 +85,13 @@ export function CommercialPage() {
     <div className="commercial-intro">
       <header className="commercial-header commercial-frame">
         <a className="commercial-logo" href="#inizio"><span><Send size={20} aria-hidden="true" /></span>Piano Social</a>
-        <nav aria-label="Navigazione del servizio"><a href="#prova">Demo</a><a href="#come-funziona">Il prodotto</a><a href="#piani">Piani</a><Link className="commercial-login" to="/login" onClick={clearPurchase}>Accedi <ArrowRight size={14} aria-hidden="true" /></Link></nav>
+        <nav aria-label="Navigazione del servizio"><a href="#prova">Esempi</a><a href="#come-funziona">Il prodotto</a><a href="#piani">Piani</a><Link className="commercial-login" to="/login" onClick={clearPurchase}>Accedi <ArrowRight size={14} aria-hidden="true" /></Link></nav>
       </header>
       <section className="commercial-hero commercial-frame" id="inizio" aria-labelledby="commercial-hero-title">
         <div className="commercial-hero-copy">
           <p className="commercial-hero-category">Piano editoriale e contenuti social</p>
           <h1 id="commercial-hero-title">La tua settimana <em>sui social.</em></h1>
-          <p>Parti dal tuo sito o da un brief. Prepara bozze per ogni canale con l’AI, personalizzale e programma le uscite dopo averle approvate.</p>
+          <p>Parti dal tuo sito o da un brief. Crea con l’AI un piano editoriale con testi completi e visual per i tuoi canali. Scegli cosa approvare e quando pubblicarlo.</p>
           <div className="commercial-hero-actions">
             <a className="commercial-button" href="#prova">Prova la demo <ArrowDown size={17} aria-hidden="true" /></a>
             <a href="#piani">Vedi i piani <ArrowRight size={16} aria-hidden="true" /></a>
@@ -102,7 +113,7 @@ export function CommercialPage() {
     <section className="commercial-process commercial-frame" id="come-funziona" aria-labelledby="product-heading">
       <header className="commercial-section-head">
         <h2 id="product-heading">Dal brief al calendario.</h2>
-        <p>Esplora le schermate di Autoposter con l’esempio di Studio Marea.</p>
+        <p>Guarda come passi dal piano editoriale al post approvato nelle schermate di Autoposter.</p>
       </header>
       <div className="commercial-walkthrough">
         <div className="commercial-walkthrough-controls" role="group" aria-label="Scegli la schermata del prodotto">
@@ -114,6 +125,7 @@ export function CommercialPage() {
           <div className="commercial-demo-copy" aria-live="polite">
             <h3>{step.title}</h3>
             <p>{step.description}</p>
+            <p className="commercial-demo-outcome">{step.outcome}</p>
           </div>
           <div className="commercial-demo-image">
             <img src={step.image} alt={step.alt} width={1147} height={step.height} loading="lazy" decoding="async" />
@@ -122,23 +134,23 @@ export function CommercialPage() {
       </div>
     </section>
     <section className="commercial-fit commercial-frame" aria-labelledby="commercial-fit-heading">
-      <h2 id="commercial-fit-heading">Ogni profilo ha la sua voce.</h2>
+      <h2 id="commercial-fit-heading">Il tuo lavoro, raccontato ai tuoi clienti.</h2>
       <div>
-        <article><h3>Per la tua attività</h3><p>Racconta servizi, lavori e risposte alle domande dei clienti, partendo dal tuo sito.</p></article>
-        <article><h3>Per il tuo personal brand</h3><p>Decidi cosa condividere su LinkedIn, quali esperienze raccontare e quali dettagli lasciare privati.</p></article>
-        <article><h3>Per chi gestisce più brand</h3><p>Organizza attività, identità visive e calendari separati nello stesso account.</p></article>
+        <article><h3>Un’attività che vuole farsi trovare</h3><p>Usa i servizi del tuo sito per preparare un carosello che spiega come lavori e un aggiornamento Google che invita a contattarti.</p></article>
+        <article><h3>Un professionista che vuole raccontarsi</h3><p>Prendi una scelta difficile, un progetto o una lezione imparata e costruisci un post LinkedIn in prima persona. Indichi nel brief quali temi e dettagli tenere privati.</p></article>
+        <article><h3>Un team che segue più clienti</h3><p>Imposti per ciascun cliente il suo sito, brand e tono. Rivedi sempre il contenuto nel profilo a cui appartiene, prima di metterlo nel suo calendario.</p></article>
       </div>
     </section>
     <section className="commercial-pricing commercial-frame" id="piani">
       <h2>Tre piani mensili.</h2>
-      <p>Ogni piano include brand, piano editoriale, revisione e calendario. Le generazioni indicate sono mensili per attività.</p>
+      <p>Scegli quante attività vuoi gestire. Per ciascuna hai brand, piano editoriale, revisione e calendario. Le generazioni indicate sono mensili per attività.</p>
       {catalog.mode === "test" && <p className="commercial-preview-note">Ambiente di prova Stripe. I checkout non addebitano denaro.</p>}
       {!hasPrices && <p className="commercial-preview-note">Gli abbonamenti sono in preparazione. Puoi già chiedere un preventivo.</p>}
       <div className="commercial-plans">
         {plans.map((plan) => {
           const price = catalog.prices[plan.key];
           return <article className={plan.key === "crescita" ? "commercial-plan commercial-plan-featured" : "commercial-plan"} key={plan.key}>
-            <h3>{plan.name}</h3><p>{plan.description}</p>
+            <h3>{plan.name}</h3><p>{planExamples[plan.key]}</p>
             <div className="commercial-price">{price ? <><strong>{monthlyPrice(price)}</strong><span>al mese</span></> : <strong className="commercial-price-pending">Prezzo in definizione</strong>}</div>
             <ul>
               <li><Check size={16} aria-hidden="true" />{plan.profiles === 1 ? "1 attività" : `Fino a ${plan.profiles} attività`}</li>
@@ -149,7 +161,7 @@ export function CommercialPage() {
           </article>;
         })}
       </div>
-      <aside className="commercial-custom"><div><h3>Su misura</h3><p>Raccontaci quanti brand gestisci e quali servizi ti servono per ricevere un preventivo personalizzato.</p></div><Link className="commercial-button" to="/abbonamento?piano=su-misura" onClick={() => selectPurchase("su-misura")}>Richiedi un preventivo <ArrowRight size={16} aria-hidden="true" /></Link></aside>
+      <aside className="commercial-custom"><div><h3>Su misura</h3><p>Indica quanti brand segui, su quali canali lavori e quanti contenuti ti servono al mese. Il preventivo parte da queste esigenze.</p></div><Link className="commercial-button" to="/abbonamento?piano=su-misura" onClick={() => selectPurchase("su-misura")}>Richiedi un preventivo <ArrowRight size={16} aria-hidden="true" /></Link></aside>
     </section>
     <section className="commercial-faq commercial-frame" aria-labelledby="commercial-faq-heading">
       <h2 id="commercial-faq-heading">Prima di iniziare.</h2>
