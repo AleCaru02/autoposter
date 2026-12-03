@@ -61,12 +61,15 @@
 }
 @media(max-width:360px){
   .studio-command-hero{padding:14px;gap:12px}
-  .studio-command-hero h1{font-size:35px}
+  .studio-command-hero h1{font-size:clamp(31px,10vw,35px)}
   .studio-command-actions{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);margin-top:12px}
   .studio-command-actions>a{padding-inline:6px;gap:6px;text-align:center}
   .studio-command-next{padding:11px 12px 4px}
   .studio-command-next h2{font-size:17px}
   .studio-command-safety{margin-top:11px}
+  .studio-command-metrics>a{min-height:64px;padding:8px 11px;gap:3px 6px}
+  .studio-command-metrics strong{font-size:23px}
+  .studio-command-metrics span{line-height:1.35}
 }
 
 

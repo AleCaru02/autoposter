@@ -21,7 +21,7 @@ export function CreativeHub({ profileName, publishedCount, reviewCount, schedule
   return <div className="creator-hub-v2 studio-command">
     <section className="studio-command-hero" aria-labelledby="studio-heading">
       <div className="studio-command-intro">
-        <p className="studio-command-eyebrow">{profileName}</p>
+        <p className="studio-command-eyebrow">STUDIO · {profileName}</p>
         <h1 id="studio-heading">I tuoi social, <em>sotto controllo.</em></h1>
         <div className="studio-command-actions">
           <NavLink className="studio-command-primary" to="/app/contenuti"><WandSparkles size={17} /> Piano editoriale <ArrowRight size={16} /></NavLink>
