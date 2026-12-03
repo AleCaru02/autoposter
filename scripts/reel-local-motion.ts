@@ -16,6 +16,10 @@ function matchingShot(text: string): Shot | undefined {
   if (/messagg|telefono|invia|smartphone|notification/.test(brief)) return "message";
 }
 
+export function localMotionShot(narration: string, visualBrief: string): Shot {
+  return matchingShot(narration) ?? matchingShot(visualBrief) ?? "check";
+}
+
 function blenderExecutable() {
   if (process.env.AUTOPOSTER_BLENDER) return process.env.AUTOPOSTER_BLENDER;
   if (process.platform === "win32") {
@@ -31,14 +35,17 @@ function blenderExecutable() {
 
 const renderer = fileURLToPath(new URL("./reel-local-motion-3d.py", import.meta.url));
 
-export async function renderLocalMotion(narration: string, visualBrief: string, palette: string[], seconds: number, output: string) {
+export async function renderLocalMotion(
+  narration: string, visualBrief: string, palette: string[], seconds: number, output: string, checkinExample = false,
+) {
   const colors = palette.filter(color => /^#[a-f0-9]{6}$/i.test(color));
-  const shot = matchingShot(narration) ?? matchingShot(visualBrief) ?? "check";
+  const shot = localMotionShot(narration, visualBrief);
   const executable = blenderExecutable();
   const args = [
     "-b", "-t", "6", "--factory-startup", "--python-exit-code", "1", "--python", renderer, "--",
     "--shot", shot, "--frames", String(Math.round(seconds * REEL_FPS)),
     "--palette", colors[0] ?? "#184633", colors[1] ?? "#d9a64c", "--output", output,
+    ...(checkinExample ? ["--checkin-example"] : []),
   ];
 
   await new Promise<void>((complete, fail) => {

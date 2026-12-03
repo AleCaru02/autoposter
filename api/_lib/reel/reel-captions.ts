@@ -167,7 +167,7 @@ export function countPaintedPixels(rgba: Uint8Array) {
   return painted;
 }
 
-export type CaptionStyle = { textColor?: string; panelColor?: string; panelOpacity?: number; accentColor?: string };
+export type CaptionStyle = { textColor?: string; panelColor?: string; panelOpacity?: number; accentColor?: string; upper?: boolean };
 
 function safeColor(value: string | undefined, fallback: string) {
   return value && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
@@ -185,7 +185,7 @@ export async function renderCaptionPng(text: string, style: CaptionStyle = {}): 
   const longest = Math.max(...lines.map((line) => line.length));
   const panelWidth = Math.min(REEL_WIDTH - 120, Math.max(420, Math.round(longest * fontSize * 0.56) + 96));
   const panelHeight = lines.length * lineHeight + 56;
-  const centerY = Math.round(REEL_HEIGHT * 0.66);
+  const centerY = Math.round(REEL_HEIGHT * (style.upper ? 0.35 : 0.66));
   const panelY = centerY - Math.round(panelHeight / 2);
   const panelX = Math.round((REEL_WIDTH - panelWidth) / 2);
   const textColor = safeColor(style.textColor, "#ffffff");

@@ -13,7 +13,7 @@ import { assertCinematicMotion, reelOutputDurationOutOfRange } from "../api/_lib
 import { longestNarrationPause, loudnessQa, measureLoudness, narrationMixFilter, probeAudioSeconds, probeReel, REEL_NARRATION_FILTER, reelTechnicalQa } from "../api/_lib/reel/reel-probe.js";
 import { changeAudioTempo, extractFrame, REEL_FPS, renderReel, type ReelCaptionInput, type ReelSceneInput } from "../api/_lib/reel/reel-render.js";
 import { buildReelScriptPrompt, narrationText, validateReelScript, type ReelScript, type ReelSource } from "../api/_lib/reel/reel-script.js";
-import { renderLocalMotion } from "./reel-local-motion.js";
+import { localMotionShot, renderLocalMotion } from "./reel-local-motion.js";
 import { checkLocalVideoRuntime, renderLocalShot } from "./reel-local-video.js";
 
 type SpeechRange = { start: number; end: number; sceneEnd: number };
@@ -173,6 +173,9 @@ async function main() {
   const scale = voiceSeconds / originalSeconds;
   const accent = brief.source.direction?.brand.accent ?? null;
   const palette = brief.source.direction?.brand.palette ?? [];
+  const narration = script.scenes.map(scene => scene.voiceover).join(" ");
+  const checkinExample = /\bcheck[\s‑–-]*in\b/i.test(brief.source.topic) &&
+    [/portone/i, /chiav/i, /percors/i].every(term => term.test(narration));
   const shots: ReelSceneInput[] = [];
   const captions: ReelCaptionInput[] = [];
   const motion: ReelMotionOverlay[] = [];
@@ -197,7 +200,7 @@ async function main() {
       const seed = createHash("sha256").update(prompt).digest().readUInt32LE(0);
       await renderLocalShot(prompt, seconds, seed, output);
     } else {
-      await renderLocalMotion(scene.voiceover, scene.visualBrief, palette, seconds, output);
+      await renderLocalMotion(scene.voiceover, scene.visualBrief, palette, seconds, output, checkinExample);
     }
     await assertCinematicMotion(output, seconds);
     shots.push({ videoPath: output, durationSeconds: seconds });
@@ -210,12 +213,13 @@ async function main() {
     const end = index === ranges.length - 1 ? total : Math.round(speech.sceneEnd * scale * REEL_FPS) / REEL_FPS;
     const sceneSeconds = end - previousCut;
     const cues = timeCaptionCues(splitCaptionCues(scene.voiceover), (speech.end - speech.start) * scale, 0);
+    const upperCaptions = checkinExample && !cinematic && localMotionShot(scene.voiceover, scene.visualBrief) === "key";
     for (const cue of cues) {
       const start = speech.start * scale + cue.start;
       const stop = Math.min(end, speech.start * scale + cue.end);
       if (stop <= start) continue;
       const pngPath = join(dir, "sub-" + captions.length + ".png");
-      await writeFile(pngPath, await renderCaptionPng(cue.text, { accentColor: accent ?? undefined }));
+      await writeFile(pngPath, await renderCaptionPng(cue.text, { accentColor: accent ?? undefined, upper: upperCaptions }));
       captions.push({ pngPath, start, end: stop });
     }
     if (motion.length < 3 && validMotionDirection(scene.motion)) {
