@@ -164,6 +164,8 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     const result = await response.json() as { profile?: Profile; error?: string };
     if (!response.ok || !result.profile) {
       if (result.error === "ONBOARDING_IDEMPOTENCY_CONFLICT") sessionStorage.removeItem(ONBOARDING_OPERATION_KEY);
+      if (result.error === "COMMERCIAL_SUBSCRIPTION_REQUIRED") throw new Error("Per creare un’attività devi avere un abbonamento attivo. Consulta i piani del servizio.");
+      if (result.error === "COMMERCIAL_PROFILE_LIMIT") throw new Error("Hai raggiunto il numero di attività consentito dal tuo piano.");
       throw new Error(result.error === "ONBOARDING_WEBSITE_INVALID" ? "Inserisci un indirizzo web valido." : "Impossibile creare il profilo.");
     }
     sessionStorage.removeItem(ONBOARDING_OPERATION_KEY);

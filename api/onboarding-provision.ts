@@ -19,6 +19,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     console.error("onboarding-provision", { authUserId, error: detail.slice(0, 120) });
     if (["ONBOARDING_INPUT_INVALID", "ONBOARDING_WEBSITE_INVALID", "ONBOARDING_PROFILE_TYPE_INVALID"].includes(detail)) return res.status(400).json({ error: detail });
     if (detail.includes("ONBOARDING_IDEMPOTENCY_CONFLICT")) return res.status(409).json({ error: "ONBOARDING_IDEMPOTENCY_CONFLICT" });
+    if (detail.includes("COMMERCIAL_SUBSCRIPTION_REQUIRED")) return res.status(402).json({ error: "COMMERCIAL_SUBSCRIPTION_REQUIRED" });
+    if (detail.includes("COMMERCIAL_PROFILE_LIMIT")) return res.status(409).json({ error: "COMMERCIAL_PROFILE_LIMIT" });
     if (detail.includes("PACKAGE_NOT_ACTIVE")) return res.status(503).json({ error: "ONBOARDING_PROVISIONING_FAILED" });
     return res.status(500).json({ error: "ONBOARDING_PROVISIONING_FAILED" });
   }

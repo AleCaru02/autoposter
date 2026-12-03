@@ -570,6 +570,59 @@ async function verifyLoginValidation(browser) {
   }
 }
 
+async function verifyCommercialPreview(browser) {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 320, height: 720 }]) {
+    const context = await browser.newContext(contextOptions(viewport));
+    const page = await context.newPage();
+    const blockedWrites = await installFixtureRoutes(page);
+    let active = false;
+    let quoteSaved = false;
+    let checkoutCalls = 0;
+    await page.route("**/api/billing?**", async (route) => {
+      const request = route.request();
+      const action = new URL(request.url()).searchParams.get("action");
+      if (action === "catalog") return route.fulfill({ json: { mode: "test", prices: { essenziale: 3900, crescita: 9900, studio: 24900 } } });
+      if (action === "status") return route.fulfill({ json: { active, canManage: active, existingWorkspace: false, requestedQuote: quoteSaved, offerCents: null } });
+      if (action === "checkout") {
+        assert.deepEqual(request.postDataJSON(), { plan: "crescita" });
+        checkoutCalls++;
+        return route.fulfill({ json: { url: base + "/abbonamento?esito=ritorno" } });
+      }
+      if (action === "quote") {
+        assert.equal(request.postDataJSON().brief, "Richiesta di prova per quattro attività.");
+        quoteSaved = true;
+        return route.fulfill({ json: { saved: true } });
+      }
+      return route.fallback();
+    });
+    try {
+      await open(page, "/servizio", "Tre piani mensili.");
+      await page.getByRole("link", { name: "Scegli Crescita" }).waitFor();
+      assert.equal(await page.locator(".commercial-plan").count(), 3);
+      await assertNoDocumentOverflow(page, "landing " + viewport.width);
+      if (process.env.UI_QA_SCREENSHOTS === "1" && viewport.width !== 320) {
+        mkdirSync("qa-artifacts", { recursive: true });
+        await page.screenshot({ path: `qa-artifacts/piano-social-${viewport.width}.png`, fullPage: true, animations: "disabled" });
+      }
+      await page.getByRole("link", { name: "Scegli Crescita" }).click();
+      await page.getByRole("button", { name: "Continua su Stripe" }).click();
+      await page.getByText("Attendo la conferma di Stripe.", { exact: false }).waitFor();
+      assert.equal(await page.getByRole("link", { name: "Configura il profilo" }).count(), 0);
+      assert.equal(checkoutCalls, 1);
+      active = true;
+      await page.reload();
+      await page.getByRole("link", { name: "Configura il profilo" }).waitFor();
+      await assertNoDocumentOverflow(page, "billing return " + viewport.width);
+      await open(page, "/abbonamento?piano=su-misura", "Preventivo su misura");
+      await page.getByRole("textbox", { name: "Di cosa hai bisogno?" }).fill("Richiesta di prova per quattro attività.");
+      await page.getByRole("button", { name: "Invia richiesta" }).click();
+      await page.getByText("Richiesta salvata.", { exact: false }).waitFor();
+      assert.deepEqual(blockedWrites, []);
+      console.log("COMMERCIAL_UI_FIXTURE_PASS", viewport.width);
+    } finally { await context.close(); }
+  }
+}
+
 async function verifyGoogleAccountLink(browser) {
   for (const scenario of ["success", "rejected", "unconfirmed", "sdk-retry"]) {
     const context = await browser.newContext(contextOptions({ width: 390, height: 844 }));
@@ -618,6 +671,8 @@ const browser = await ({ chromium, webkit })[engineName].launch({ headless: true
 try {
   if (process.env.UI_QA_GOOGLE_ONLY === "1") {
     await verifyGoogleAccountLink(browser);
+  } else if (process.env.UI_QA_COMMERCIAL_ONLY === "1") {
+    await verifyCommercialPreview(browser);
   } else {
   for (const item of [
     { viewport: { width: 320, height: 720 }, label: "320x720" },
@@ -629,6 +684,7 @@ try {
   ]) await verifyAuthenticatedViewport(browser, item.viewport, item.label);
   await verifySocialErrorState(browser);
   await verifyLoginValidation(browser);
+  await verifyCommercialPreview(browser);
   console.log("MOBILE_DESKTOP_UI_BROWSER_QA = PASS");
   console.log("UI_QA_BROWSER_PASS", engineName);
   }
