@@ -37,18 +37,36 @@ export function AppShell() {
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const mobileMoreButtonRef = useRef<HTMLButtonElement>(null);
   const mobileMoreCloseRef = useRef<HTMLButtonElement>(null);
+  const mobileMoreMenuRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!mobileMoreOpen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     mobileMoreCloseRef.current?.focus();
+    const desktop = window.matchMedia("(min-width: 761px)");
+    const closeOnDesktop = (event: MediaQueryListEvent) => {
+      if (event.matches) setMobileMoreOpen(false);
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setMobileMoreOpen(false);
+      if (event.key !== "Tab") return;
+      const menu = mobileMoreMenuRef.current;
+      const controls = menu?.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), select:not([disabled])");
+      if (!controls?.length) return;
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      const active = document.activeElement;
+      if (!menu?.contains(active) || (event.shiftKey ? active === first : active === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
     };
+    desktop.addEventListener("change", closeOnDesktop);
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = previousOverflow;
+      desktop.removeEventListener("change", closeOnDesktop);
       window.removeEventListener("keydown", onKeyDown);
       mobileMoreButtonRef.current?.focus();
     };
@@ -79,7 +97,7 @@ export function AppShell() {
       <main className="shell-main" id="main-content" tabIndex={-1}><Outlet /></main>
     </div>
 
-    {mobileMoreOpen && <div className="mobile-more-backdrop" role="presentation" onClick={closeMobileMore}><section className="mobile-more-menu" role="dialog" aria-modal="true" aria-label="Altre sezioni" onClick={(event) => event.stopPropagation()}>
+    {mobileMoreOpen && <div className="mobile-more-backdrop" role="presentation" onClick={closeMobileMore}><section ref={mobileMoreMenuRef} className="mobile-more-menu" role="dialog" aria-modal="true" aria-label="Altre sezioni" onClick={(event) => event.stopPropagation()}>
       <div className="mobile-more-head"><div><small>Attività attiva</small><label className="profile-switcher mobile-profile-switcher"><span className="sr-only">Seleziona attività</span><select disabled={loading || profiles.length === 0} value={selectedProfileId ?? ""} onChange={(event) => setSelectedProfileId(event.target.value)}>{profiles.length === 0 && <option value="">Nessuna attività</option>}{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label></div><button ref={mobileMoreCloseRef} type="button" className="mobile-more-close" aria-label="Chiudi menu" onClick={closeMobileMore}><X size={20} /></button></div>
       <nav className="mobile-more-links">{mobileMoreLinks.map(([label, href, Icon]) => <NavLink key={href} to={href} onClick={closeMobileMore} className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}><Icon size={18} /><span>{label}</span></NavLink>)}</nav>
       <button type="button" className="nav-link mobile-signout" onClick={() => void signOut()}><LogOut size={18} /><span>Esci</span></button>
