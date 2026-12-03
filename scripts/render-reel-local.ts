@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -109,11 +109,13 @@ async function generateVoice(scenes: ReelScript["scenes"], audio: string) {
 async function main() {
   const [briefPath, folder, ...flags] = process.argv.slice(2);
   const savedScript = flags.find(flag => flag.startsWith("--copione="))?.slice("--copione=".length);
+  const previousRender = flags.find(flag => flag.startsWith("--rimonta="))?.slice("--rimonta=".length);
   const audioOnly = flags.includes("--solo-voce");
   const cinematic = flags.includes("--cinematografico");
-  if (!briefPath || !folder || (audioOnly && cinematic)
-      || flags.some(flag => !["--solo-voce", "--cinematografico"].includes(flag) && flag !== "--copione=" + savedScript)) {
-    throw new Error("Uso: npm run reel:locale -- <brief.json> <cartella> [--solo-voce | --cinematografico] [--copione=<file.json>]");
+  if (!briefPath || !folder || (audioOnly && cinematic) || (savedScript && previousRender)
+      || flags.includes("--copione=") || flags.includes("--rimonta=")
+      || flags.some(flag => !["--solo-voce", "--cinematografico", "--copione=" + savedScript, "--rimonta=" + previousRender].includes(flag))) {
+    throw new Error("Uso: npm run reel:locale -- <brief.json> <cartella> [--solo-voce | --cinematografico] [--copione=<file.json> | --rimonta=<cartella>]");
   }
   const brief = JSON.parse(await readFile(briefPath, "utf8")) as { version?: number; source?: ReelSource; duration?: unknown };
   const duration = normalizeDurationPolicy(brief.duration, "CONTENT");
@@ -121,8 +123,9 @@ async function main() {
     throw new Error("Brief Reel locale non valido");
   }
   if (cinematic) await checkLocalVideoRuntime();
-  const script = savedScript
-    ? JSON.parse(await readFile(savedScript, "utf8")) as ReelScript
+  const scriptPath = previousRender ? join(previousRender, "copione.json") : savedScript;
+  const script = scriptPath
+    ? JSON.parse(await readFile(scriptPath, "utf8")) as ReelScript
     : await planLocally(brief.source, duration);
   const scriptErrors = localScriptErrors(script, brief.source, duration);
   if (scriptErrors.length) throw new Error("Copione respinto: " + scriptErrors.join(", "));
@@ -131,10 +134,23 @@ async function main() {
   const dir = await mkdtemp(join(destination, "reel-"));
   await writeFile(join(dir, "copione.json"), JSON.stringify(script, null, 2));
   let audio = join(dir, "sara.wav");
-  console.log("Genero la voce Sara sul computer");
-  await generateVoice(script.scenes, audio);
-  const ranges = JSON.parse(await readFile(join(dir, "sara.json"), "utf8")) as SpeechRange[];
+  const timingFile = join(dir, "sara.json");
+  if (previousRender) {
+    await copyFile(join(previousRender, "sara.wav"), audio);
+    await copyFile(join(previousRender, "sara.json"), timingFile);
+    console.log("Riutilizzo la voce Sara del montaggio precedente");
+  } else {
+    console.log("Genero la voce Sara sul computer");
+    await generateVoice(script.scenes, audio);
+  }
+  const ranges = JSON.parse(await readFile(timingFile, "utf8")) as SpeechRange[];
   const originalSeconds = await probeAudioSeconds(audio);
+  if (ranges.length !== script.scenes.length || ranges.some((range, index) =>
+    ![range.start, range.end, range.sceneEnd].every(Number.isFinite)
+    || range.start < (ranges[index - 1]?.sceneEnd ?? 0)
+    || range.end <= range.start || range.sceneEnd < range.end || range.sceneEnd > originalSeconds + .01)) {
+    throw new Error("I tempi della voce non corrispondono al copione");
+  }
   const fit = planVoiceFit(originalSeconds, duration);
   if (fit.action === "BLOCK") throw new Error(fit.message);
   if ("tempo" in fit) {
@@ -227,7 +243,7 @@ async function main() {
     duration: probe.durationSeconds, width: probe.width, height: probe.height,
     loudnessLufs: loudness.integratedLufs, truePeakDb: loudness.truePeakDb, durationPolicy: duration,
     longestDetectedPauseSeconds: pause, narration: "Kokoro if_sara",
-    video: cinematic ? "Wan2.1 T2V 1.3B" : "Grafica animata da copione Qwen3", apiCostUsd: 0,
+    video: cinematic ? "Wan2.1 T2V 1.3B" : "Blender Eevee 3D", apiCostUsd: 0,
     status: "REVIEW_REQUIRED", caption: script.caption, hashtags: script.hashtags,
   }, null, 2));
   console.log("Reel da rivedere: " + output);

@@ -43,6 +43,7 @@ Unacceptable: a generic apartment, a notebook/keys foreground, a white transpare
 
 - Use the approved 48-second check-in Reel as the editing reference. Export 30–60 seconds at 1080 × 1920 with readable Italian subtitles and animation tied to an action or consequence in the scene. The fixed budget preset exports exactly 30 seconds.
 - Generate new faceless footage. Use short cuts with movement inside each shot and let objects respond to the gesture. Check each contact, recurring prop and item of clothing at the actual cut points. A camera move over a still does not meet the live Reel requirement.
+- For local 3D scenes, set a primary action and a visible result before moving the camera. Use a steady camera path with varied shot sizes. Check object orientation and framing at the start, contact and final state. A key lines up with its slot before turning, and a door pivots on its hinge.
 - Use Italian Kokoro Sara (`if_sara`). Write the words as they should be spoken, with brief breaths and pauses of at most one second, including the opening and ending. Mix for −14 LUFS and keep the voice clear above effects. Reject a Reel when the dry voice fails the pause check or the final MP4 fails audio or duration QA.
 
 - Start from the chosen content item's theme, objective, pillar, angle and CTA. Retain the approved message and exact CTA, including a closing without a CTA when the plan calls for it.
