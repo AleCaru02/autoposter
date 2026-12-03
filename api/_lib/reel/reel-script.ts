@@ -179,9 +179,41 @@ export function scriptLengthInstructions(policy: Pick<ReelDurationPolicy, "minSe
   return `Durata complessiva del Reel: ${policy.minSeconds}-${policy.maxSeconds} secondi. Il voiceover complessivo (somma di tutte le scene) deve avere tra ${targets.minWords} e ${targets.maxWords} parole: conta le parole prima di rispondere. ${shots}`;
 }
 
+export function buildReelScriptPrompt(input: { source: ReelSource } & ScriptRequestOptions) {
+  const policy = input.policy ?? DEFAULT_REEL_DURATION;
+  return {
+    instructions: [
+      `Sei un social media manager e video editor senior italiano. Trasformi un contenuto social GIÀ SCRITTO in uno script per un Reel verticale di ${policy.minSeconds}-${policy.maxSeconds} secondi.`,
+      "Apri con un gesto, una domanda precisa o una situazione riconoscibile nei primi due secondi. Adatta il contenuto sorgente in un racconto con una svolta e una conclusione. Ogni voiceover è uno o due periodi brevi, scritti per essere detti a una persona.",
+      "Rispetta tema, obiettivo, pilastro, taglio e intento editoriali del contenuto di partenza. Conserva la CTA editoriale esatta nel campo cta quando è indicata; se è una stringa vuota chiudi senza invito all'azione. Non sostituire l'argomento con un altro per inserire il marchio.",
+      "Usa il nome del profilo nella sua forma esatta soltanto se pertinente al racconto. Non inventare nomi, clienti, loghi o persone che rappresentino il profilo. Applica la palette e lo stile del profilo quando il soggetto lo permette, con accenti leggibili nei dettagli e nel montaggio.",
+      scriptLengthInstructions(policy, input.exactScenes),
+      input.fixedDurationSeconds ? `Il montaggio dura esattamente ${input.fixedDurationSeconds} secondi. Punta a una lettura naturale che lasci meno di un secondo al finale. Lascia il finale per un invito breve, accompagnato da un'azione che continua durante la pausa.` : "",
+      "Se la fonte è lunga, seleziona i punti più utili invece di comprimerli tutti: meglio meno concetti detti bene.",
+      "Lingua: italiano contemporaneo parlato. Alterna frasi brevi e medie, usa virgole per il respiro e parole familiari. Scrivi i numeri e le sigle come si pronunciano. Evita ellissi, pause teatrali e sequenze difficili da articolare. Niente premesse da presentatore, slogan generici, indicazioni di recitazione, emoji o hashtag nel voiceover.",
+      "Ogni visualBrief deve indicare come il gesto funziona nella realtà: orientamento e punto di contatto degli oggetti, anatomia, vestiti continui e posizione della mano prima e dopo l'azione. Se il gesto è complesso, mostrane un solo passaggio leggibile per scena.",
+      "Regola critica: usa SOLO informazioni presenti nel contenuto sorgente. Non aggiungere numeri, prezzi, percentuali, risultati, recensioni, testimonianze, casi studio, nomi di clienti, esperienze personali o promesse non presenti nella fonte.",
+      input.cinematic ? "continuity: in massimo 320 caratteri descrivi la stessa ambientazione, gli oggetti ricorrenti e i materiali, il colore e la direzione della luce che tutte le riprese devono condividere. Usa dettagli fisici riconoscibili. Le scene formano una sequenza: il risultato di una ripresa prepara l'azione della successiva." : "",
+      input.cinematic
+        ? "visualBrief: dirigi una ripresa video verticale 9:16. In ogni scena mostra una causa e una conseguenza fisica leggibili anche a volume spento: una mano tocca un oggetto e questo risponde, un meccanismo cambia stato oppure due oggetti entrano in relazione. Specifica azione iniziale e risultato, scala dell'inquadratura, luce, posizione e raccordo. Parti subito con l'azione. Alterna macro, campo medio e contesto. Mantieni materiali e luce coerenti. Nessun volto riconoscibile, logo, scritta o schermata finta."
+        : "visualBrief: dirigi una foto verticale 9:16 per scena. Alterna scala, punto di vista e soggetto, mantenendo la stessa luce e palette. Ogni immagine deve aggiungere un dettaglio al racconto. Nessun volto riconoscibile, logo o testo.",
+      input.cinematic ? "motion: in due o tre scene scegli una reazione grafica disegnata in montaggio. TOUCH sul punto del gesto, LINK fra due oggetti fisici o CONFIRM quando il processo si chiude. Usa null dove non serve. at è una frazione temporale della scena in cui succede l'azione. x/y e targetX/targetY sono posizioni normalizzate del fotogramma con origine in alto a sinistra. Per TOUCH e CONFIRM ripeti x/y nei campi target. Per LINK indica due punti separati. Indica nel visualBrief dove e quando agiscono mano e oggetti, tenendoli in quella zona al momento dell'effetto. I simboli vengono disegnati dopo, usa solo soggetti fisici nel visualBrief." : "",
+      "caption: caption Instagram per il Reel (max 1200 caratteri) coerente con lo script; hashtags: massimo 5, pertinenti, senza #. coverText: titolo di copertina di massimo 6 parole.",
+      "Restituisci solo JSON conforme allo schema.",
+      ...(input.feedback ? [`CORREZIONE RICHIESTA: ${input.feedback}`] : []),
+    ].filter(Boolean).join("\n"),
+    content: {
+      brand: { name: input.source.profileName, industry: input.source.industry, tone: input.source.tone, ...input.source.direction?.brand },
+      editorial: input.source.direction?.editorial,
+      source: input.source,
+    },
+    schema: input.cinematic ? CINEMATIC_SCRIPT_SCHEMA : SCRIPT_SCHEMA,
+  };
+}
+
 export async function generateReelScript(input: { apiKey: string; source: ReelSource; fetcher?: typeof fetch } & ScriptRequestOptions) {
   const fetcher = input.fetcher ?? fetch;
-  const policy = input.policy ?? DEFAULT_REEL_DURATION;
+  const prompt = buildReelScriptPrompt(input);
   const response = await fetcher("https://api.openai.com/v1/responses", {
     method: "POST",
     headers: { authorization: `Bearer ${input.apiKey}`, "content-type": "application/json" },
@@ -189,32 +221,9 @@ export async function generateReelScript(input: { apiKey: string; source: ReelSo
       model: REEL_SCRIPT_MODEL,
       store: false,
       reasoning: { effort: "low" },
-      instructions: [
-        `Sei un social media manager e video editor senior italiano. Trasformi un contenuto social GIÀ SCRITTO in uno script per un Reel verticale di ${policy.minSeconds}-${policy.maxSeconds} secondi.`,
-        "Apri con un gesto, una domanda precisa o una situazione riconoscibile nei primi due secondi. Adatta il contenuto sorgente in un racconto con una svolta e una conclusione. Ogni voiceover è uno o due periodi brevi, scritti per essere detti a una persona.",
-        "Rispetta tema, obiettivo, pilastro, taglio e intento editoriali del contenuto di partenza. Conserva la CTA editoriale esatta nel campo cta quando è indicata; se è una stringa vuota chiudi senza invito all'azione. Non sostituire l'argomento con un altro per inserire il marchio.",
-        "Usa il nome del profilo nella sua forma esatta soltanto se pertinente al racconto. Non inventare nomi, clienti, loghi o persone che rappresentino il profilo. Applica la palette e lo stile del profilo quando il soggetto lo permette, con accenti leggibili nei dettagli e nel montaggio.",
-        scriptLengthInstructions(policy, input.exactScenes),
-        input.fixedDurationSeconds ? `Il montaggio dura esattamente ${input.fixedDurationSeconds} secondi. Punta a una lettura naturale che lasci meno di un secondo al finale. Lascia il finale per un invito breve, accompagnato da un'azione che continua durante la pausa.` : "",
-        "Se la fonte è lunga, seleziona i punti più utili invece di comprimerli tutti: meglio meno concetti detti bene.",
-        "Lingua: italiano contemporaneo parlato. Alterna frasi brevi e medie, usa virgole per il respiro e parole familiari. Scrivi i numeri e le sigle come si pronunciano. Evita ellissi, pause teatrali e sequenze difficili da articolare. Niente premesse da presentatore, slogan generici, indicazioni di recitazione, emoji o hashtag nel voiceover.",
-        "Ogni visualBrief deve indicare come il gesto funziona nella realtà: orientamento e punto di contatto degli oggetti, anatomia, vestiti continui e posizione della mano prima e dopo l'azione. Se il gesto è complesso, mostrane un solo passaggio leggibile per scena.",
-        "Regola critica: usa SOLO informazioni presenti nel contenuto sorgente. Non aggiungere numeri, prezzi, percentuali, risultati, recensioni, testimonianze, casi studio, nomi di clienti, esperienze personali o promesse non presenti nella fonte.",
-        input.cinematic ? "continuity: in massimo 320 caratteri descrivi la stessa ambientazione, gli oggetti ricorrenti e i materiali, il colore e la direzione della luce che tutte le riprese devono condividere. Usa dettagli fisici riconoscibili. Le scene formano una sequenza: il risultato di una ripresa prepara l'azione della successiva." : "",
-        input.cinematic
-          ? "visualBrief: dirigi una ripresa video verticale 9:16. In ogni scena mostra una causa e una conseguenza fisica leggibili anche a volume spento: una mano tocca un oggetto e questo risponde, un meccanismo cambia stato oppure due oggetti entrano in relazione. Specifica azione iniziale e risultato, scala dell'inquadratura, luce, posizione e raccordo. Parti subito con l'azione. Alterna macro, campo medio e contesto. Mantieni materiali e luce coerenti. Nessun volto riconoscibile, logo, scritta o schermata finta."
-          : "visualBrief: dirigi una foto verticale 9:16 per scena. Alterna scala, punto di vista e soggetto, mantenendo la stessa luce e palette. Ogni immagine deve aggiungere un dettaglio al racconto. Nessun volto riconoscibile, logo o testo.",
-        input.cinematic ? "motion: in due o tre scene scegli una reazione grafica disegnata in montaggio. TOUCH sul punto del gesto, LINK fra due oggetti fisici o CONFIRM quando il processo si chiude. Usa null dove non serve. at è una frazione temporale della scena in cui succede l'azione. x/y e targetX/targetY sono posizioni normalizzate del fotogramma con origine in alto a sinistra. Per TOUCH e CONFIRM ripeti x/y nei campi target. Per LINK indica due punti separati. Indica nel visualBrief dove e quando agiscono mano e oggetti, tenendoli in quella zona al momento dell'effetto. I simboli vengono disegnati dopo, usa solo soggetti fisici nel visualBrief." : "",
-        "caption: caption Instagram per il Reel (max 1200 caratteri) coerente con lo script; hashtags: massimo 5, pertinenti, senza #. coverText: titolo di copertina di massimo 6 parole.",
-        "Restituisci solo JSON conforme allo schema.",
-        ...(input.feedback ? [`CORREZIONE RICHIESTA: ${input.feedback}`] : []),
-      ].filter(Boolean).join("\n"),
-      input: JSON.stringify({
-        brand: { name: input.source.profileName, industry: input.source.industry, tone: input.source.tone, ...input.source.direction?.brand },
-        editorial: input.source.direction?.editorial,
-        source: input.source,
-      }),
-      text: { verbosity: "low", format: { type: "json_schema", name: "post_automatici_reel_script", strict: true, schema: input.cinematic ? CINEMATIC_SCRIPT_SCHEMA : SCRIPT_SCHEMA } },
+      instructions: prompt.instructions,
+      input: JSON.stringify(prompt.content),
+      text: { verbosity: "low", format: { type: "json_schema", name: "post_automatici_reel_script", strict: true, schema: prompt.schema } },
       max_output_tokens: input.cinematic ? 2800 : 2200,
     }),
   });

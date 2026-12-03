@@ -4,7 +4,7 @@ import { neon } from "@neondatabase/serverless";
 import { waitUntil } from "@vercel/functions";
 import { advanceRenderJob, ReelPipelineError } from "./_lib/reel/reel-pipeline.js";
 import { claimDueRenderJobs, claimRenderJob, classifyRenderError, enqueueReelJob, failRenderJob, listRenderJobs, yieldRenderJob } from "./_lib/reel/render-jobs.js";
-import { createReelRuntime } from "./_lib/reel/reel-runtime.js";
+import { createReelRuntime, loadReelContext } from "./_lib/reel/reel-runtime.js";
 import { reelStorageConfigured } from "./_lib/reel/reel-storage.js";
 import { renderSelfTest } from "./_lib/reel/reel-selftest.js";
 import { createDryRunReelRuntime, dryRunAllowed } from "./_lib/reel/reel-dry-run.js";
@@ -21,7 +21,7 @@ import { activeConsent, getSetup, listAssets } from "./_lib/avatar/identity-stor
 import { identityStorageConfigured } from "./_lib/avatar/identity-storage.js";
 import { avatarProviderReadiness } from "./_lib/avatar/avatar-provider.js";
 import { authorizeCinematicQuote, cinematicCapability, cinematicConfig, cinematicMaxUsd, cinematicShotCount, WAVESPEED_VOICE_POLICY } from "./_lib/reel/reel-cinematic.js";
-import { normalizeDurationPolicy } from "./_lib/reel/reel-duration.js";
+import { normalizeDurationPolicy, resolveDurationPolicy } from "./_lib/reel/reel-duration.js";
 import { EntitlementUsageService } from "./_lib/entitlement-usage.js";
 import { ActivityBudgetEngine } from "./_lib/activity-budget.js";
 
@@ -232,6 +232,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     const access = await authorizedUser(token, profileId);
     if (!access) return res.status(404).json({ error: "PROFILE_NOT_FOUND" });
+
+    if (path === "local-brief") {
+      if (req.method !== "GET") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
+      if (!process.env.DATABASE_URL) return res.status(503).json({ error: "DATABASE_URL_REQUIRED" });
+      const variantId = String(req.query.sourceVariantId ?? "");
+      if (!UUID.test(variantId)) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
+      const sql = neon(process.env.DATABASE_URL);
+      const [profile] = await sql`select reel_min_seconds, reel_max_seconds from public.profiles where id=${profileId}::uuid` as Array<{ reel_min_seconds: number | null; reel_max_seconds: number | null }>;
+      const { source } = await loadReelContext(sql, { profile_id: profileId, source_variant_id: variantId });
+      const requested = req.query.minSeconds !== undefined || req.query.maxSeconds !== undefined
+        ? normalizeDurationPolicy({ minSeconds: Number(req.query.minSeconds), maxSeconds: Number(req.query.maxSeconds) }, "CONTENT")
+        : undefined;
+      if (requested === null) return res.status(400).json({ error: "REEL_DURATION_INVALID" });
+      const duration = resolveDurationPolicy({ content: requested, profile: profile && { minSeconds: profile.reel_min_seconds, maxSeconds: profile.reel_max_seconds } });
+      return res.status(200).json({ version: 1, duration, source });
+    }
 
     if (path === "status") {
       if (req.method !== "GET") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });

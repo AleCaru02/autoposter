@@ -15,6 +15,9 @@ assert.match(panel, /<ReelVideo /, "Reel player shared with private avatar media
 assert.match(readFileSync(new URL("../src/lib/private-media.tsx", import.meta.url), "utf8"), /playsInline/, "inline playback on iPhone");
 assert.match(panel, /Da configurare/, "missing configuration is shown explicitly instead of a dead button");
 assert.match(panel, /disabled=\{!engine\?\.ready/, "Create is disabled while the engine is not configured");
+assert.match(panel, /selectedMode \?\? "LOCAL"/, "the zero-API-cost mode is the default");
+assert.match(panel, /\/api\/render\/local-brief\?/, "the local workflow exports the selected source and brand");
+assert.match(panel, /downloadLocalBrief\(\)\} disabled=\{!sourceId \|\| busy\}/, "the free workflow stays available when cloud generation is disabled");
 assert.match(css, /min-height:44px/, "44px touch targets");
 assert.match(css, /font-size:16px/, "16px select avoids iOS zoom");
 assert.match(css, /prefers-reduced-motion/);

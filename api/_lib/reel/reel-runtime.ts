@@ -53,7 +53,7 @@ function base64ToBytes(value: string) {
 }
 
 /** Loads the source content and brand context for a job (shared by the real and dry-run runtimes). */
-export async function loadReelContext(sql: ReturnType<typeof neon>, job: RenderJob): Promise<ReelContext> {
+export async function loadReelContext(sql: ReturnType<typeof neon>, job: Pick<RenderJob, "profile_id" | "source_variant_id">): Promise<ReelContext> {
   if (!job.source_variant_id) throw new ReelPipelineError("REEL_SOURCE_NOT_ELIGIBLE", false);
   const rows = await sql`
     select variant.content_id::text as content_id, variant.provider, variant.hook, variant.caption, variant.cta, variant.visual_brief,

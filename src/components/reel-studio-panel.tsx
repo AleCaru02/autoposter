@@ -28,7 +28,7 @@ type RenderJobView = {
 };
 type SourceVariant = { id: string; provider: string; format: string; hook: string | null; created_at: string };
 type Engine = { ready: boolean; missing: string[]; dryRunAvailable?: boolean; cinematicQuotes?: Record<string, number>; cinematicProvider?: "WAVESPEED" };
-type ReelMode = "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
+type ReelMode = "LOCAL" | "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
 
 /** Duration presets for a single Reel; "" keeps the profile default (30–60 s if not set). */
 const DURATION_PRESETS: Record<string, { label: string; minSeconds?: number; maxSeconds?: number }> = {
@@ -127,11 +127,40 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
 
   const quotes = engine?.cinematicQuotes;
   const defaultCinematicDuration = Object.keys(quotes ?? {})[0];
-  const reelKind = selectedMode ?? "CINEMATIC";
+  const reelKind = selectedMode ?? "LOCAL";
+  const local = reelKind === "LOCAL";
   const cinematic = reelKind === "CINEMATIC";
   const effectiveDuration = cinematic ? (quotes?.[durationKey] ? durationKey : defaultCinematicDuration ?? "") : durationKey === "30-30" ? "" : durationKey;
   const approvedMaxCostUsd = cinematic ? quotes?.[effectiveDuration] : undefined;
   const costLabel = approvedMaxCostUsd?.toLocaleString("it-IT", { style: "currency", currency: "USD" });
+
+  async function downloadLocalBrief() {
+    if (!sourceId) return;
+    setBusy(true); setError(null);
+    try {
+      const query = new URLSearchParams({ profileId, sourceVariantId: sourceId });
+      const preset = DURATION_PRESETS[effectiveDuration];
+      if (preset?.minSeconds && preset.maxSeconds) {
+        query.set("minSeconds", String(preset.minSeconds));
+        query.set("maxSeconds", String(preset.maxSeconds));
+      }
+      const result = await api("/api/render/local-brief?" + query.toString());
+      if (!result.ok || result.body.version !== 1) {
+        setError("Non è stato possibile scaricare il brief per il PC.");
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(result.body, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "autoposter-reel.json";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setError("Download del brief non riuscito. Controlla la connessione e riprova.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function createReel(dryRun = false) {
     if (!sourceId || (cinematic && !approvedMaxCostUsd)) return;
@@ -163,38 +192,42 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       <div>
         <p className="eyebrow">Reel · video 9:16</p>
         <h2 id="reel-studio-title">Trasforma un contenuto in Reel</h2>
-        <p>Crea un Reel con la voce italiana Sara, scene animate e sottotitoli. Il video finito va in Revisioni.</p>
+        <p>Prepara un Reel con voce italiana Sara, scene animate e sottotitoli.</p>
       </div>
     </header>
 
-    {engine && !engine.ready && <div className="reel-config-state" role="status">
+    {!local && engine && !engine.ready && <div className="reel-config-state" role="status">
       <TriangleAlert size={16} aria-hidden="true" />
       <span>Da configurare{engine.missing.length ? `: ${engine.missing.map((key) => MISSING_LABEL[key] ?? key).join(", ")}` : ""}. Puoi preparare i contenuti, ma la generazione video è disattivata.</span>
     </div>}
 
     <div className="reel-create-row">
       <label>Contenuto di partenza
-        <select value={sourceId} onChange={(event) => setSourceId(event.target.value)} disabled={!engine?.ready || busy}>
+        <select value={sourceId} onChange={(event) => setSourceId(event.target.value)} disabled={busy || (!local && !engine?.ready)}>
           <option value="">Scegli un contenuto…</option>
           {sources.map((source) => <option key={source.id} value={source.id}>{source.provider} · {source.format} · {(source.hook ?? "Senza hook").slice(0, 70)}</option>)}
         </select>
       </label>
       <label>Tipo
-        <select value={reelKind} onChange={(event) => setSelectedMode(event.target.value as ReelMode)} disabled={!engine?.ready || busy}>
-          <option value="CINEMATIC" disabled={!defaultCinematicDuration}>{engine?.cinematicProvider === "WAVESPEED" ? "Cinematografico AI · 30 s" : "Cinematografico · clip video"}{defaultCinematicDuration ? "" : " (da attivare)"}</option>
-          {engine?.dryRunAvailable && <option value="REEL_FACELESS">Prova tecnica a costo zero</option>}
-          <option value="REEL_AVATAR" disabled={!avatarReady || !engine?.dryRunAvailable}>Con il mio avatar · anteprima simulata{avatarReady ? "" : " (configura l'avatar)"}</option>
+        <select value={reelKind} onChange={(event) => setSelectedMode(event.target.value as ReelMode)} disabled={busy}>
+          <option value="LOCAL">Sul computer · 0 € di API</option>
+          <option value="CINEMATIC" disabled={!engine?.ready || !defaultCinematicDuration}>{engine?.cinematicProvider === "WAVESPEED" ? "Cinematografico AI · 30 s" : "Cinematografico · clip video"}{defaultCinematicDuration ? "" : " (da attivare)"}</option>
+          {engine?.dryRunAvailable && <option value="REEL_FACELESS" disabled={!engine?.ready}>Prova tecnica a costo zero</option>}
+          <option value="REEL_AVATAR" disabled={!engine?.ready || !avatarReady || !engine?.dryRunAvailable}>Con il mio avatar · anteprima simulata{avatarReady ? "" : " (configura l'avatar)"}</option>
         </select>
       </label>
       <label>Durata
-        <select value={effectiveDuration} onChange={(event) => setDurationKey(event.target.value)} disabled={!engine?.ready || busy || (cinematic && !defaultCinematicDuration)}>
+        <select value={effectiveDuration} onChange={(event) => setDurationKey(event.target.value)} disabled={busy || (!local && !engine?.ready) || (cinematic && !defaultCinematicDuration)}>
           {Object.entries(DURATION_PRESETS).filter(([key]) => cinematic ? quotes?.[key] : key !== "30-30").map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
         </select>
       </label>
-      <button className="primary-button" type="button" onClick={() => void createReel(reelKind === "REEL_FACELESS")} disabled={!engine?.ready || !sourceId || busy || (cinematic && !approvedMaxCostUsd)}>
+      {local ? <button className="primary-button" type="button" onClick={() => void downloadLocalBrief()} disabled={!sourceId || busy}>
+        {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} Scarica brief per il PC
+      </button> : <button className="primary-button" type="button" onClick={() => void createReel(reelKind === "REEL_FACELESS")} disabled={!engine?.ready || !sourceId || busy || (cinematic && !approvedMaxCostUsd)}>
         {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} {cinematic ? `Genera Reel · max ${costLabel ?? "—"}` : reelKind === "REEL_AVATAR" ? "Crea anteprima avatar" : "Avvia prova a secco"}
-      </button>
+      </button>}
     </div>
+    {local && <p className="field-help">Il brief include copione sorgente, piano editoriale e brand. Il programma locale genera e salva il video sul PC.</p>}
     {cinematic && <p className="field-help">Il tetto include riprese, voce e sceneggiatura nel budget AI dell'attività.</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
 

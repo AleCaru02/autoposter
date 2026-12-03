@@ -34,6 +34,8 @@ assert.equal(r.headers["cache-control"], "no-store");
 
 r = await call({ method: "POST", path: "enqueue", body: { profileId: "11111111-1111-4111-8111-111111111111" } });
 assert.equal(r.status, 401, "enqueue requires a user session");
+r = await call({ method: "GET", path: "local-brief", query: { profileId: "11111111-1111-4111-8111-111111111111" } });
+assert.equal(r.status, 401, "the local brief with the profile brand requires authentication");
 r = await call({ method: "GET", path: "status", headers: { authorization: "Bearer token" }, query: { profileId: "not-a-uuid" } });
 assert.equal(r.status, 400);
 
