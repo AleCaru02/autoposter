@@ -63,10 +63,18 @@ function textSvg(layout: TypographyLayout, fontFamily: string, style: Required<T
 }
 
 /** Photo-led cover based on social-post-designer's contrast and no-filler grid rules. */
-export function photoLedBackdropSvg(layout: TypographyLayout, backgroundPngBase64: string, options: {canvasColor?:string} = {}): string {
+export function photoLedBackdropSvg(layout: TypographyLayout, backgroundPngBase64: string, options: {canvasColor?:string;panelColor?:string} = {}): string {
   const { width, height } = layout.canvas;
   const canvasColor = /^#[0-9a-f]{6}$/i.test(options.canvasColor??"") ? options.canvasColor : "#112839";
   const image = `<image href="data:image/png;base64,${backgroundPngBase64}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid slice"/>`;
+  if (layout.placement === "EDITORIAL_PROOF") {
+    const photoHeight = layout.visualZone.height;
+    const panelColor = /^#[0-9a-f]{6}$/i.test(options.panelColor ?? "") ? options.panelColor : "#E8D9BC";
+    return `<defs><clipPath id="pa-proof-photo"><rect width="${width}" height="${photoHeight}"/></clipPath></defs>
+      <rect width="${width}" height="${height}" fill="${panelColor}"/>
+      <rect width="${width}" height="${height}" fill="#FFFDF8" opacity=".72"/>
+      <g clip-path="url(#pa-proof-photo)">${image}</g>`;
+  }
   if (layout.placement === "EDITORIAL_SPLIT") {
     const split = layout.visualZone.x;
     // Photo fills a continuous right-hand editorial column. An opaque, dark
@@ -108,10 +116,11 @@ export async function composeDeterministicTypography(input: { backgroundPngBase6
   await prepareDeterministicRenderer();
   const style: Required<TypographyStyle> = { panelColor: input.style?.panelColor || "#fffdf8", textColor: input.style?.textColor || "#172430", brandColor: input.style?.brandColor || "#0e5973", panelOpacity: input.style?.panelOpacity ?? 0.94, accentColor: input.style?.accentColor || input.style?.brandColor || "#D8B57C", canvasColor: input.style?.canvasColor || "#112839", layout: layout.placement };
   const accent = /^#[0-9a-fA-F]{6}$/.test(style.accentColor) ? style.accentColor : "#D8B57C";
-  const imageAndBackdrop = photoLedBackdropSvg(layout, input.backgroundPngBase64, {canvasColor:style.canvasColor});
+  const imageAndBackdrop = photoLedBackdropSvg(layout, input.backgroundPngBase64, {canvasColor:style.canvasColor,panelColor:style.panelColor});
   // Dark photograph-integrated gradients replace the 60%-height cream rectangle.
   // White type and a restrained brand accent keep contrast stable on arbitrary photos.
-  const textStyle = { ...style, textColor: "#FFFFFF", brandColor: "#FFFFFF" };
+  const ink = layout.placement === "EDITORIAL_PROOF" ? "#172430" : "#FFFFFF";
+  const textStyle = { ...style, textColor: ink, brandColor: ink };
   const accentBar = `<rect x="${layout.blocks[0].box.x}" y="${layout.blocks[0].box.y + layout.blocks[0].box.height + 9}" width="${Math.round(input.width*0.075)}" height="7" rx="3" fill="${accent}"/>`;
   const splitRule = layout.placement === "EDITORIAL_SPLIT"
     ? `<rect x="${layout.visualZone.x-5}" y="0" width="5" height="${input.height}" fill="${accent}"/>`

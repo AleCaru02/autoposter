@@ -147,6 +147,7 @@ export async function runOpenAIVisualQa(input:{
         "Valuta esclusivamente ciò che è visibile nell'immagine candidata e il suo rapporto con il brief.",
         "Non identificare persone e non inferire attributi sensibili.",
         "briefMatch: il visual deve comunicare davvero l'idea centrale del brief, non limitarsi a mostrare genericamente il settore, la città o un ambiente decorativo.",
+        "Per brief di processo, confronto o dimostrazione, briefMatch/editorialQuality devono riflettere la presenza del gesto, del contrasto o del dettaglio osservabile richiesto. Una buona fotografia di settore può essere tecnicamente impeccabile e fallire questi controlli.",
         "composition: una gerarchia principale chiara, massimo pochi elementi secondari, buon uso dello spazio, nessun sovraccarico, mappa affollata o collage improvvisato.",
         "technicalQuality: artefatti, anatomia quando visibile, nitidezza, prospettiva, coerenza di luce/ombre e qualità generale.",
         "socialFormat: idoneità al formato richiesto, margini sicuri, leggibilità immediata su smartphone; per STORY penalizza elementi essenziali troppo vicini a bordi/altezze occupate dalla UI.",

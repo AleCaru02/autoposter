@@ -223,6 +223,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (detail === "PROVIDER_COST_BUDGET_REACHED") return res.status(429).json({ error: detail });
     if (detail === "PERSONAL_BRAND_SOURCE_NOT_AUTHORIZED") return res.status(403).json({ error: detail });
     if (detail === "PROFILE_NOT_FOUND") return res.status(404).json({ error: detail });
+    if (detail === "OPENAI_EDITORIAL_QUALITY_BLOCKED") return res.status(422).json({ error: "EDITORIAL_QUALITY_BLOCKED" });
     const status = detail.startsWith("OPENAI_") ? 502 : detail.startsWith("METERING_FAILED") ? 503 : 500;
     return res.status(status).json({ error: detail.startsWith("METERING_FAILED") ? "METERING_FAILED" : "GENERATION_FAILED" });
   }

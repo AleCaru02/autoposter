@@ -157,6 +157,8 @@ export function validateReelScript(script: ReelScript, source: ReelSource, polic
   if (script.scenes.length < (exactScenes ?? targets.minScenes) || script.scenes.length > (exactScenes ?? targets.maxScenes)) errors.push("REEL_SCRIPT_SCENES_INVALID");
   if (script.scenes.some((scene) => scene.voiceover.trim().length < 12 || scene.voiceover.length > 260)) errors.push("REEL_SCRIPT_VOICEOVER_LENGTH");
   if (script.scenes.some((scene) => scene.visualBrief.trim().length < 30)) errors.push("REEL_SCRIPT_VISUAL_BRIEF_WEAK");
+  const shotBriefs = script.scenes.map((scene) => scene.visualBrief.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/gu, " ").trim());
+  if (new Set(shotBriefs).size < shotBriefs.length) errors.push("REEL_SCRIPT_REPEATED_SHOT");
   if (exactScenes && script.scenes.filter((scene) => validMotionDirection(scene.motion)).length < 2)
     errors.push("REEL_SCRIPT_MOTION_MISSING");
   const words = countWords(narrationText(script));
@@ -190,6 +192,7 @@ export function buildReelScriptPrompt(input: { source: ReelSource } & ScriptRequ
       scriptLengthInstructions(policy, input.exactScenes),
       input.fixedDurationSeconds ? `Il montaggio dura esattamente ${input.fixedDurationSeconds} secondi. Punta a una lettura naturale che lasci meno di un secondo al finale. Lascia il finale per un invito breve, accompagnato da un'azione che continua durante la pausa.` : "",
       "Se la fonte è lunga, seleziona i punti più utili invece di comprimerli tutti: meglio meno concetti detti bene.",
+      "Costruisci la progressione del montaggio con apertura, prova visiva e conseguenza. Ogni scena mostra un'informazione nuova. Mantieni gli elementi ricorrenti e fai avanzare gesto, inquadratura o stato dell'oggetto. Quando la voce spiega una scelta, il fotogramma mostra il dettaglio che la giustifica.",
       "Lingua: italiano contemporaneo parlato. Alterna frasi brevi e medie, usa virgole per il respiro e parole familiari. Scrivi i numeri e le sigle come si pronunciano. Evita ellissi, pause teatrali e sequenze difficili da articolare. Niente premesse da presentatore, slogan generici, indicazioni di recitazione, emoji o hashtag nel voiceover.",
       "Ogni visualBrief deve indicare come il gesto funziona nella realtà: orientamento e punto di contatto degli oggetti, anatomia, vestiti continui e posizione della mano prima e dopo l'azione. Se il gesto è complesso, mostrane un solo passaggio leggibile per scena.",
       "Regola critica: usa SOLO informazioni presenti nel contenuto sorgente. Non aggiungere numeri, prezzi, percentuali, risultati, recensioni, testimonianze, casi studio, nomi di clienti, esperienze personali o promesse non presenti nella fonte.",

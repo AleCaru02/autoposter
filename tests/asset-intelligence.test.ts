@@ -5,6 +5,8 @@ const brief = "Interno luminoso appartamento moderno soggiorno ordinato Milano";
 const fingerprint = await visualFingerprint({ visualBrief: brief, aspectRatio: "1:1" });
 const exact: ReusableAssetCandidate = { id: "asset-1", source: "AI_IMAGE", kind: "IMAGE", name: "master.png", storage_url: "data:image/png;base64,AAA", mime_type: "image/png", tags: ["interno", "Milano"], metadata: { visual_fingerprint: fingerprint, aspect_ratio: "1:1", visual_brief: brief } };
 assert.equal((await findReusableAsset({ visualBrief: brief, aspectRatio: "1:1", candidates: [exact] }))?.reason, "EXACT_VISUAL_FINGERPRINT");
+const composed: ReusableAssetCandidate = { ...exact, id: "another-post", metadata: { visual_fingerprint: fingerprint, aspect_ratio: "1:1", text_compositor: { renderer: "RESVG_WASM" } } };
+assert.equal(await findReusableAsset({ visualBrief: brief, aspectRatio: "1:1", candidates: [composed] }), null, "flattened artwork is not a reusable source photo");
 assert.equal(await findReusableAsset({ visualBrief: brief, aspectRatio: "2:3", candidates: [exact] }), null, "square assets must not be reused as Stories");
 
 const real: ReusableAssetCandidate = { id: "asset-2", source: "USER_UPLOAD", kind: "IMAGE", name: "interno luminoso appartamento moderno soggiorno ordinato milano.jpg", storage_url: "https://asset.example/real.jpg", mime_type: "image/jpeg", tags: ["interno", "luminoso", "appartamento", "moderno", "soggiorno", "ordinato", "milano"], metadata: { aspect_ratio: "1:1" } };

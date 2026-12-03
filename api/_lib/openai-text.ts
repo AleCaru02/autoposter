@@ -385,6 +385,19 @@ export function editorialQualityIssues(content: GeneratedSocialContent, topic: s
     const previous = seen.get(signature);
     if (previous && previous !== variant.provider) issues.push(`CROSS_PLATFORM_DUPLICATE:${previous}:${variant.provider}`);
     else if (signature) seen.set(signature, variant.provider);
+    if (variant.eligible && variant.format === "CAROUSEL") {
+      const slides = variant.carouselSlides ?? [];
+      for (const field of ["headline", "body", "visualBrief"] as const) {
+        const values = slides.map((slide) => normalizedCopy(slide[field] ?? "")).filter(Boolean);
+        if (new Set(values).size < values.length) issues.push(`CAROUSEL_REPEATED_${field.toUpperCase()}:${variant.provider}`);
+      }
+      for (const slide of slides) {
+        const headline = slide.headline.trim().replace(/\s+/gu, " ");
+        if (headline.length > 72 || headline.split(" ").length > 12 || (slide.body?.trim().length ?? 0) > 180) {
+          issues.push(`CAROUSEL_TEXT_DENSITY:${variant.provider}:${slide.position}`);
+        }
+      }
+    }
   }
   issues.push(...platformDiversityIssues(content.variants));
   return [...new Set(issues)];
@@ -483,6 +496,8 @@ async function repairUnsupportedContent(input: {
         "Sei il Copy Repair Agent di Post Automatici.",
         languageQualityPrompt(),
         "Nel repair la qualità linguistica è vincolante: correggi anche formulazioni grammaticalmente possibili ma innaturali, senza cambiare il significato o inventare fatti.",
+        "Se un carosello ripete un titolo, un testo o un brief visivo, assegna a ciascuna slide una funzione concreta. Sviluppa l'idea dalla copertina alla prova e alla chiusura, con punti di vista e soggetti motivati. Conserva i dettagli verificati e la coerenza di marca.",
+        "Se una slide supera la densità leggibile, riduci il titolo a 72 caratteri e 12 parole e il testo di supporto a 180 caratteri. Sposta gli approfondimenti nella caption, senza tagliare a metà le frasi.",
         input.repairReason === "EDITORIAL_QUALITY"
           ? "Il contenuto non ha superato il controllo editoriale deterministico. Riparalo rispettando esattamente qualityIssues e la richiesta originale, senza cambiare tema."
           : "Il contenuto è stato bloccato dal fact-check. Devi ripararlo, non difenderlo.",

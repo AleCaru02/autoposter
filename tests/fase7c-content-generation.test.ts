@@ -60,6 +60,7 @@ await assert.rejects(
 );
 assert.match(friendlyGenerationError("DUPLICATE_CONTENT"), /simile/);
 assert.match(friendlyGenerationError("FACTCHECK_NEEDS_SOURCE"), /fonti sufficienti/i);
+assert.match(friendlyGenerationError("EDITORIAL_QUALITY_BLOCKED"), /un esempio concreto/);
 assert.doesNotMatch(friendlyGenerationError("METERING_FAILED"), /meter|capability|provider/i);
 
 const progressResult = await requestManualContentStatus("11111111-1111-4111-8111-111111111111", "test-jwt", "operation-000000000001", async (url, init) => {

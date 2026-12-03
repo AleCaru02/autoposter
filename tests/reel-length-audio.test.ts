@@ -89,11 +89,11 @@ const source: ReelSource = {
   caption: realNarration.join(" "), cta: "Salva questo Reel", visualBrief: null,
 };
 const brief = "Scrivania in legno chiaro con cartella blu aperta, luce naturale, atmosfera ordinata";
-const longScript: ReelScript = { title: "Checklist", hook: source.hook!, scenes: realNarration.map((voiceover) => ({ voiceover, visualBrief: brief })), cta: "Salva questo Reel", caption: "Checklist formule locative.", hashtags: [], coverText: "Checklist formule" };
+const longScript: ReelScript = { title: "Checklist", hook: source.hook!, scenes: realNarration.map((voiceover, index) => ({ voiceover, visualBrief: `${brief}. Inquadratura di prova della scena ${index + 1}.` })), cta: "Salva questo Reel", caption: "Checklist formule locative.", hashtags: [], coverText: "Checklist formule" };
 assert.equal(countWords(narrationText(longScript)), 104);
 assert.ok(validateReelScript(longScript, source, { minSeconds: 30, maxSeconds: 35 }).includes("REEL_SCRIPT_TOO_LONG"), "the 53 s script is rejected for 30–35 s");
 assert.ok(!validateReelScript(longScript, source).includes("REEL_SCRIPT_TOO_LONG"), "the 53 s script fits the 30–60 s default");
-const shortScript: ReelScript = { ...longScript, scenes: [realNarration[0], realNarration[1], realNarration[2], realNarration[4], realNarration[5]].map((voiceover) => ({ voiceover, visualBrief: brief })) };
+const shortScript: ReelScript = { ...longScript, scenes: longScript.scenes.filter((_, index) => index !== 3) };
 assert.deepEqual(validateReelScript(shortScript, source), [], `fitted script is valid (${countWords(narrationText(shortScript))} words)`);
 const plannedSource: ReelSource = {
   ...source,

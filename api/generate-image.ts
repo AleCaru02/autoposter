@@ -168,7 +168,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // Reuse happens before metering and OpenAI: a suitable visual has zero AI cost.
     const aspectRatio = imageAspectRatioForFormat(requestedFormat, requestedProvider);
     // Reuse matching needs only metadata: never download every stored image (2-3 MB each) here.
-    const candidates = (await readRows<Omit<ReusableAssetCandidate, "storage_url">>(`assets?profile_id=eq.${encodeURIComponent(profileId)}&kind=eq.IMAGE&storage_url=not.is.null&select=id,source,kind,name,mime_type,tags,metadata,created_at&order=created_at.desc&limit=100`, token))
+    const candidates = (await readRows<Omit<ReusableAssetCandidate, "storage_url">>(`assets?profile_id=eq.${encodeURIComponent(profileId)}&kind=eq.IMAGE&storage_url=not.is.null&select=id,source,kind,name,mime_type,tags,metadata,quality_status,identity_status,created_at&order=created_at.desc&limit=100`, token))
       .map((row) => ({ ...row, storage_url: "stored" }) as ReusableAssetCandidate);
     const reusable = forceNewImage || savedSlide ? null : await findReusableAsset({ visualBrief, aspectRatio, candidates });
     if (reusable) {
@@ -189,7 +189,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ image: { dataUrl: asset.storage_url, mimeType: asset.mime_type, model: null, size: null, quality: null, provider: "REUSED_ASSET", aspectRatio }, asset, reused: true, reuseReason: reusable.reason, usage: { estimatedCostUsd: 0 }, budget: { currency: "EUR", avoidedCostEur: 0.25 } });
     }
 
-    const typography = savedVariant ? { brand: profile.name, headline: savedSlide?.headline || visualHeadlineForBrief(visualBrief, savedVariant.hook || visualBrief), subheadline: savedSlide?.body || null, logoDataUrl, style: { ...brandTextStyle(brandVisual.activeSocialPalette), layout: editorialPlacementForContent({ format: requestedFormat, visualBrief, caption }) } } : null;
+    const typography = savedVariant ? { brand: profile.name, headline: savedSlide?.headline || visualHeadlineForBrief(visualBrief, savedVariant.hook || visualBrief), subheadline: savedSlide?.body || null, logoDataUrl, style: { ...brandTextStyle(brandVisual.activeSocialPalette), layout: editorialPlacementForContent({ format: requestedFormat, visualBrief, caption, slide: savedSlide }) } } : null;
     if (typography) {
       const [width, height] = imageSizeForFormat(requestedFormat, requestedProvider).split("x").map(Number);
       await preflightDeterministicTypography({ width, height, ...typography });
@@ -337,6 +337,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     console.error("generate-image", { profileId, detail });
     if (detail === "PROVIDER_COST_BUDGET_REACHED") return res.status(429).json({ error: detail });
+    if (detail.startsWith("OPENAI_CREATIVE_CONCEPT_REJECTED:")) return res.status(422).json({ error: "CREATIVE_CONCEPT_REJECTED" });
     if (/OPENAI_IMAGE_HTTP_429_(CREDIT_BALANCE_EXHAUSTED|INSUFFICIENT_QUOTA|BILLING_HARD_LIMIT_REACHED|BILLING_NOT_ACTIVE|ACCOUNT_DEACTIVATED)/.test(detail)) return res.status(429).json({ error: "BLOCKED_BILLING" });
     if (detail.startsWith("OPENAI_IMAGE_HTTP_429_")) return res.status(503).json({ error: "RETRYABLE_PROVIDER_RATE_LIMIT" });
     if (detail.startsWith("MODEL_ROUTER_BLOCKED_PROVIDER") || detail.startsWith("OPENAI_")) return res.status(503).json({ error: "BLOCKED_PROVIDER" });

@@ -340,7 +340,14 @@ async function createPlannedContent(input:{sql:Sql;env:Required<Pick<AutopilotEn
   if(duplicate&&(!linkedSeriesContinuation||duplicate.bodyScore>=0.78))throw new Error(`AUTOPILOT_DUPLICATE_CONTENT:${duplicate.score.toFixed(3)}`);
   const repetition=findEditorialRepetition({topic:generated.content.editorialTopic,angle:generated.content.editorialAngle,hook:variant.hook,caption:variant.caption,cta:variant.cta,pillar:generated.content.pillar??null,visualArchetype:subjectDecision.visualArchetype,subjectStrategy:subjectDecision.subject,narrativeStructure:`${master.contentType}:${master.intent}`},recentDedupe);
   if(repetition.blocked)throw new Error(`AUTOPILOT_REPETITION_BLOCKED:${repetition.reasons.join(",")}`);
-  if(approvalMode==="AUTOMATIC"&&variant.eligible && !REQUIRE_OWNER_REVIEW){const qa=await runOpenAIEditorialQA({apiKey:env.OPENAI_API_KEY,profileName:profile.name,industry:profile.industry,tone:context.tone,provider,format,objective,content:generated.content,variant,verification:generated.verification,externalSources:generated.externalSources});const qaEvent:TechnicalAiEvent={operation:"AGENT_EDITORIAL_QA",model:qa.model,inputTokens:qa.usage.inputTokens,outputTokens:qa.usage.outputTokens,costUsd:qa.usage.estimatedCostUsd,metadata:{openai_response_id:qa.responseId,openai_request_id:qa.requestId,source:"AUTOPILOT",provider,format,verdict:qa.verdict,reasons:qa.reasons,checks:qa.checks}};await meter.persistTechnicalEvents(profile.id,logicalEventId,[qaEvent]);if(qa.verdict!=="PASS")throw new Error(`AUTOPILOT_EDITORIAL_QA_BLOCKED:${qa.reasons.slice(0,2).join(" | ")||"material issue"}`);}
+  if(approvalMode==="AUTOMATIC"&&variant.eligible && !REQUIRE_OWNER_REVIEW){
+    const qa=await runOpenAIEditorialQA({apiKey:env.OPENAI_API_KEY,profileName:profile.name,industry:profile.industry,tone:context.tone,
+      audience:context.target,editorialBrief:context.userContext,provider,format,objective,content:generated.content,variant,
+      verification:generated.verification,externalSources:generated.externalSources});
+    const qaEvent:TechnicalAiEvent={operation:"AGENT_EDITORIAL_QA",model:qa.model,inputTokens:qa.usage.inputTokens,outputTokens:qa.usage.outputTokens,costUsd:qa.usage.estimatedCostUsd,metadata:{openai_response_id:qa.responseId,openai_request_id:qa.requestId,source:"AUTOPILOT",provider,format,verdict:qa.verdict,reasons:qa.reasons,checks:qa.checks}};
+    await meter.persistTechnicalEvents(profile.id,logicalEventId,[qaEvent]);
+    if(qa.verdict!=="PASS")throw new Error(`AUTOPILOT_EDITORIAL_QA_BLOCKED:${qa.reasons.slice(0,2).join(" | ")||"material issue"}`);
+  }
   const contentId=crypto.randomUUID();const variantId=crypto.randomUUID();const now=new Date().toISOString();
   master.contentId=contentId;master.topic=generated.content.editorialTopic;master.angle=generated.content.editorialAngle;master.visualStrategy=variant.visualBrief;await persistMasterDecision(sql,profile.id,strategy,master);
   const generatedPillar=generated.content.pillar?.trim()||pillar.pillar?.name||loaded.personalBrand?.pillar||null;
@@ -502,7 +509,8 @@ async function createPlannedContent(input:{sql:Sql;env:Required<Pick<AutopilotEn
       try{
         const candidates=await sql`select id,source,kind,name,case when storage_url is null then null else 'stored' end as storage_url,mime_type,tags,metadata,provider,model,cost_eur,width,height,format,quality_status,identity_status,created_at
           from public.assets where profile_id=${profile.id}::uuid and kind='IMAGE' order by created_at desc limit 100` as unknown as ReusableAssetCandidate[];
-        const reuse=await findReusableAsset({visualBrief:slide.visualBrief,aspectRatio:"1:1",candidates:candidates.filter(item=>!usedAssets.has(item.id))});
+        const aspectRatio=imageAspectRatioForFormat("CAROUSEL","INSTAGRAM");
+        const reuse=await findReusableAsset({visualBrief:slide.visualBrief,aspectRatio,candidates:candidates.filter(item=>!usedAssets.has(item.id))});
         if(reuse){
           usedAssets.add(reuse.asset.id);
           await sql`update public.content_carousel_slides set asset_id=${reuse.asset.id}::uuid,visual_generation_status='PASS',qa_status='PENDING',updated_at=now()
@@ -528,7 +536,8 @@ async function createPlannedContent(input:{sql:Sql;env:Required<Pick<AutopilotEn
         slideUsageId=reserved.eventId;
         const budget=await carouselBudget.preflight({profileId:profile.id,task:"IMAGE_STANDARD",importance:"STANDARD",projectedOperationCostUsd:0.25,costBucket:"OTHER_AI"});
         if(!budget.allowed)throw new Error(budget.reason??"AUTOPILOT_CAROUSEL_IMAGE_BUDGET_STOP");
-        const typography={brand:profile.name,headline:slide.headline,subheadline:slide.body||null,logoDataUrl,style:brandTextStyle(brandVisual.activeSocialPalette)};
+        const typography={brand:profile.name,headline:slide.headline,subheadline:slide.body||null,logoDataUrl,
+          style:{...brandTextStyle(brandVisual.activeSocialPalette),layout:editorialPlacementForContent({format:"CAROUSEL",visualBrief:slide.visualBrief,slide})}};
         const [width,height]=imageSizeForFormat("CAROUSEL","INSTAGRAM").split("x").map(Number);
         await preflightDeterministicTypography({width,height,...typography});
         await imageMeter.markProviderStarted(slideUsageId);

@@ -19,11 +19,13 @@ const fetcher = (async (_url: string | URL | Request, init?: RequestInit) => {
   }), { status: 200, headers: { "x-request-id": "req_qa" } });
 }) as typeof fetch;
 
-const qa = await runOpenAIEditorialQA({
+const qaInput: Parameters<typeof runOpenAIEditorialQA>[0] = {
   apiKey: "test-only",
   profileName: "Attività QA",
   industry: "Property management",
   tone: "Professionale",
+  audience: "Proprietari di appartamenti",
+  editorialBrief: "COSA NON VA SU LINKEDIN\nNon raccontare dettagli sui clienti.",
   provider: "LINKEDIN",
   format: "POST",
   objective: "Lead",
@@ -32,7 +34,8 @@ const qa = await runOpenAIEditorialQA({
   verification: { researchAgentRan: false, factCheckAgentRan: false, factCheckVerdict: null },
   externalSources: [],
   fetcher,
-});
+};
+const qa = await runOpenAIEditorialQA(qaInput);
 
 assert.equal(qa.verdict, "PASS");
 assert.equal(qa.model, "gpt-5.6-terra");
@@ -42,6 +45,7 @@ assert.equal(requestBody?.store, false);
 assert.equal(requestBody?.reasoning.effort, "low");
 assert.equal("tools" in (requestBody ?? {}), false, "Editorial QA must not use web search");
 assert.equal(requestBody?.text.format.strict, true);
+assert.match(requestBody?.input, /Non raccontare dettagli sui clienti/);
 assert.match(String(requestBody?.instructions), /STRATEGIA COPY LinkedIn/);
 assert.match(String(requestBody?.instructions), /professionale e business/i);
 assert.match(String(requestBody?.instructions), /pochissimi hashtag/i);
@@ -49,6 +53,21 @@ assert.match(String(requestBody?.instructions), /copywriter madrelingua italiano
 assert.match(String(requestBody?.instructions), /grammaticalmente possibile ma suona artificiale/i, "QA must block awkward-but-technically-grammatical copy");
 assert.equal(CONTENT_AGENTS.find((agent) => agent.role === "QA")?.mayUseOpenAI, true);
 assert.equal(CONTENT_AGENTS.find((agent) => agent.role === "QA")?.mayUseWeb, false);
+const inconsistentVerdict = await runOpenAIEditorialQA({
+  ...qaInput,
+  fetcher: async () => Response.json({
+    output_text: JSON.stringify({ verdict: "PASS", checks: { ...qa.checks, copyQuality: "FAIL" }, reasons: [], slideChecks: [] }),
+  }),
+});
+assert.equal(inconsistentVerdict.verdict, "BLOCK", "individual failed checks override an inconsistent verdict");
+const incompleteCarouselReview = await runOpenAIEditorialQA({
+  ...qaInput,
+  format: "CAROUSEL",
+  variant: { ...qaInput.variant, format: "CAROUSEL", carouselSlides: [
+    {position:1,purpose:"Copertina",headline:"Una finestra",body:"Osserva il riflesso",hierarchy:"Titolo",visualBrief:"La finestra riflessa nello schermo",altText:"Riflesso di una finestra"},
+  ] },
+});
+assert.equal(incompleteCarouselReview.verdict, "BLOCK", "a missing slide review cannot produce a pass");
 
 const autopilot = await readFile(new URL("../api/_lib/autopilot.ts", import.meta.url), "utf8");
 assert.match(autopilot, /approvalMode==="AUTOMATIC"&&variant\.eligible/, "OpenAI QA must run only for automatic eligible content");

@@ -14,7 +14,7 @@ import { boundedScanPageLimit, SAFE_SCAN_MAX_SITEMAPS, SAFE_SCAN_MAX_STYLESHEETS
 import { normalizeBrandVisualIdentity } from "../api/_lib/brand-visual-identity.js";
 import { brandTextStyle, confirmedBrandLogoId, verifiedBrandLogoDataUrl } from "../api/_lib/brand-visual-assets.js";
 import { visualHeadlineForBrief } from "../api/_lib/visual-headline.js";
-import { editorialPlacementForContent } from "../api/_lib/social-creative-direction.js";
+import { carouselSlideArtDirection, editorialPlacementForContent } from "../api/_lib/social-creative-direction.js";
 import { dataApiFetch } from "../api/_lib/cold-start-fetch.js";
 
 const DATA_API = "https://ep-divine-band-arrkz7vq.apirest.c-4.us-west-2.aws.neon.tech/neondb/rest/v1";
@@ -35,7 +35,7 @@ type ScanRow = { id: string; state?: string; discovered_pages?: number; analyzed
 type ScanPageStateRow = { url: string; normalized_url: string; status: "DISCOVERED" | "ANALYZED" | "SKIPPED" | "FAILED"; depth: number; discovered_from: string | null };
 type PageRow = { url: string; title: string | null; content_text: string | null };
 type VariantRow = { id: string; content_id: string; provider: ImageSocialProvider; format: ImageSocialFormat; image_asset_id: string | null; hook: string | null };
-type CarouselSlideImageRow = { id: string; content_id: string; variant_id: string; visual_brief: string; headline: string; body: string; alt_text: string; asset_id: string | null };
+type CarouselSlideImageRow = { id: string; content_id: string; variant_id: string; visual_brief: string; headline: string; body: string; alt_text: string; asset_id: string | null; position: number; purpose: string };
 type AssetRow = ReusableAssetCandidate;
 
 function json(body: unknown, status = 200) {
@@ -295,6 +295,7 @@ async function handleGenerateText(request: Request, env: Env) {
     const detail = reason instanceof Error ? reason.message : "UNKNOWN_GENERATION_ERROR";
     console.error("cloudflare-generate-text", { profileId, detail });
     if (detail === "PROVIDER_COST_BUDGET_REACHED") return json({ error: detail }, 429);
+    if (detail === "OPENAI_EDITORIAL_QUALITY_BLOCKED") return json({ error: "EDITORIAL_QUALITY_BLOCKED" }, 422);
     return json({ error: detail.startsWith("METERING_FAILED") ? "METERING_FAILED" : "GENERATION_FAILED" }, detail.startsWith("OPENAI_") ? 502 : detail.startsWith("METERING_FAILED") ? 503 : 500);
   }
 }
@@ -313,6 +314,7 @@ async function handleGenerateImage(request: Request, env: Env) {
   let visualBrief = typeof body.visualBrief === "string" ? body.visualBrief.trim().slice(0, 2_000) : "";
   let caption = typeof body.caption === "string" ? body.caption.trim().slice(0, 1_500) : null;
   const additionalDirection = typeof body.additionalDirection === "string" ? body.additionalDirection.trim().slice(0, 700) : null;
+  const forceNewImage = body.forceNewImage === true;
   const operationIdentity = (request.headers.get("x-post-automatici-operation-id") || "").trim();
   if (!/^[A-Za-z0-9._:-]{16,128}$/.test(operationIdentity)) return json({ error: "OPERATION_ID_REQUIRED" }, 400);
   if (!profileId || !provider || !format || !visualBrief) return json({ error: "IMAGE_INPUT_REQUIRED" }, 400);
@@ -339,7 +341,7 @@ async function handleGenerateImage(request: Request, env: Env) {
     let savedSlide: CarouselSlideImageRow | null = null;
     if (carouselSlideId) {
       if (!savedVariant || savedVariant.format !== "CAROUSEL") return json({ error: "CAROUSEL_VARIANT_REQUIRED" }, 409);
-      const slideRows = await rows<CarouselSlideImageRow>(`content_carousel_slides?id=eq.${encodeURIComponent(carouselSlideId)}&profile_id=eq.${encodeURIComponent(profileId)}&variant_id=eq.${encodeURIComponent(savedVariant.id)}&select=id,content_id,variant_id,visual_brief,headline,body,alt_text,asset_id&limit=1`, token);
+      const slideRows = await rows<CarouselSlideImageRow>(`content_carousel_slides?id=eq.${encodeURIComponent(carouselSlideId)}&profile_id=eq.${encodeURIComponent(profileId)}&variant_id=eq.${encodeURIComponent(savedVariant.id)}&select=id,content_id,variant_id,visual_brief,headline,body,alt_text,asset_id,position,purpose&limit=1`, token);
       savedSlide = slideRows[0] ?? null;
       if (!savedSlide) return json({ error: "CAROUSEL_SLIDE_NOT_FOUND" }, 404);
       visualBrief = savedSlide.visual_brief.trim().slice(0, 2_000);
@@ -359,7 +361,7 @@ async function handleGenerateImage(request: Request, env: Env) {
     }
     const aspectRatio = imageAspectRatioForFormat(format, provider ?? undefined);
     const candidates = await rows<ReusableAssetCandidate>(`assets?profile_id=eq.${encodeURIComponent(profileId)}&kind=eq.IMAGE&select=id,source,kind,name,storage_url,mime_type,tags,metadata,provider,model,cost_eur,width,height,format,quality_status,identity_status,reuse_count,created_at&order=created_at.desc&limit=100`, token);
-    const reusable = await findReusableAsset({ visualBrief, aspectRatio, candidates });
+    const reusable = forceNewImage || savedSlide ? null : await findReusableAsset({ visualBrief, aspectRatio, candidates });
     if (reusable) {
       const asset = reusable.asset;
       if (savedVariant) {
@@ -375,7 +377,7 @@ async function handleGenerateImage(request: Request, env: Env) {
       }
       return json({ image: { dataUrl: asset.storage_url, mimeType: asset.mime_type, model: null, size: null, quality: null, provider: "REUSED_ASSET", aspectRatio }, asset, reused: true, reuseReason: reusable.reason, usage: { estimatedCostUsd: 0 }, budget: { currency: "EUR", avoidedCostEur: 0.25 } });
     }
-    const typography = savedVariant ? { brand: profile.name, headline: savedSlide?.headline || visualHeadlineForBrief(visualBrief, savedVariant.hook || visualBrief), subheadline: savedSlide?.body || null, logoDataUrl, style: { ...brandTextStyle(brandVisual.activeSocialPalette), layout: editorialPlacementForContent({ format, visualBrief, caption }) } } : null;
+    const typography = savedVariant ? { brand: profile.name, headline: savedSlide?.headline || visualHeadlineForBrief(visualBrief, savedVariant.hook || visualBrief), subheadline: savedSlide?.body || null, logoDataUrl, style: { ...brandTextStyle(brandVisual.activeSocialPalette), layout: editorialPlacementForContent({ format, visualBrief, caption, slide: savedSlide }) } } : null;
     if (typography) {
       const [width, height] = imageSizeForFormat(format, provider).split("x").map(Number);
       await preflightDeterministicTypography({ width, height, ...typography });
@@ -387,7 +389,7 @@ async function handleGenerateImage(request: Request, env: Env) {
       source: "MANUAL",
       operationIdentity,
       referenceId: savedSlide?.id ?? savedVariant?.id ?? null,
-      requestFingerprint: { contentVariantId, carouselSlideId, provider, format, visualBrief, caption, additionalDirection },
+      requestFingerprint: { contentVariantId, carouselSlideId, provider, format, visualBrief, caption, additionalDirection, ...(forceNewImage ? { forceNewImage } : {}) },
     });
     if (reservation.status === "DENIED") return json({ error: reservation.code }, 429);
     if (reservation.status === "COMPLETED") return json(reservation.cached.response);
@@ -422,7 +424,7 @@ async function handleGenerateImage(request: Request, env: Env) {
       format,
       visualBrief,
       caption,
-      additionalDirection,
+      additionalDirection: savedSlide ? [carouselSlideArtDirection(savedSlide.position, savedSlide.purpose), additionalDirection].filter(Boolean).join(" ") : additionalDirection,
       typography,
     });
     const dataUrl = `data:${result.mimeType};base64,${result.base64}`;
@@ -492,6 +494,7 @@ async function handleGenerateImage(request: Request, env: Env) {
     }
     console.error("cloudflare-generate-image", { profileId, detail });
     if (detail === "PROVIDER_COST_BUDGET_REACHED") return json({ error: detail }, 429);
+    if (detail.startsWith("OPENAI_CREATIVE_CONCEPT_REJECTED:")) return json({ error: "CREATIVE_CONCEPT_REJECTED" }, 422);
     if (/OPENAI_IMAGE_HTTP_429_(CREDIT_BALANCE_EXHAUSTED|INSUFFICIENT_QUOTA|BILLING_HARD_LIMIT_REACHED|BILLING_NOT_ACTIVE|ACCOUNT_DEACTIVATED)/.test(detail)) return json({ error: "BLOCKED_BILLING" }, 429);
     if (detail.startsWith("OPENAI_IMAGE_HTTP_429_")) return json({ error: "RETRYABLE_PROVIDER_RATE_LIMIT" }, 503);
     if (detail.startsWith("MODEL_ROUTER_BLOCKED_PROVIDER") || detail.startsWith("OPENAI_")) return json({ error: "BLOCKED_PROVIDER" }, 503);

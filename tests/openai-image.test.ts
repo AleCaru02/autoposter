@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { buildImagePrompt, estimateImageCost, estimateImageCostUsd, generateOpenAIImage, imageAspectRatioForFormat, imageSizeForFormat } from "../api/_lib/openai-image.js";
+import { buildImagePrompt, estimateImageCost, estimateImageCostUsd, generateOpenAIImage, imageAspectRatioForFormat, imageSizeForFormat, IMAGE_PROMPT_VERSION } from "../api/_lib/openai-image.js";
 import { normalizeBrandVisualIdentity } from "../api/_lib/brand-visual-identity.js";
 import { estimateTerraCostUsd } from "../api/_lib/openai-text.js";
 import { selectCreativeTemplate, editorialPlacementForContent, socialCreativeDirection, socialCopySkillPrompt, creativeConceptIssues, carouselSlideArtDirection } from "../api/_lib/social-creative-direction.js";
@@ -17,7 +17,7 @@ const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
       id: "resp_media_test",
       model: "gpt-5.6-terra",
       output_text: JSON.stringify({
-        visualIntent: "Trasmettere ordine e professionalità",
+        visualIntent: "Far vedere la zona di appoggio lasciata libera per i bagagli appena si entra",
         composition: "Ambiente luminoso con punto focale centrale",
         subject: "Interno ordinato di un appartamento contemporaneo",
         environment: "Spazio realistico, pulito e abitabile",
@@ -53,7 +53,8 @@ assert.equal(visualHeadlineForBrief('Grafica pulita con headline: “Gestione co
 for (const route of ["api/generate-image.ts", "cloudflare/worker.ts"]) {
   const source = fs.readFileSync(route, "utf8");
   assert.match(source, /savedSlide\?\.headline \|\| visualHeadlineForBrief\(visualBrief, savedVariant\.hook \|\| visualBrief\)/, `${route}: manual images must honor the confirmed on-image headline`);
-  assert.match(source, /layout: editorialPlacementForContent\(\{ format(?:: requestedFormat)?, visualBrief, caption \}\)/, `${route}: manual regeneration must preserve the content-aware composition`);
+  assert.match(source, /layout: editorialPlacementForContent\(\{ format(?:: requestedFormat)?, visualBrief, caption, slide: savedSlide \}\)/, `${route}: manual regeneration must preserve the slide's composition`);
+  assert.match(source, /carouselSlideArtDirection\(savedSlide.position, savedSlide.purpose\)/, `${route}: image planning must use the same slide role`);
 }
 assert.throws(()=>assertAutopilotGraphicBrief("Un elegante appartamento luminoso con chiavi, agenda e laptop"),/AUTOPILOT_GRAPHIC_BRIEF_INCOMPLETE/);
 assert.throws(()=>assertAutopilotGraphicBrief('Titolo in grafica: «Gestione completa di un affitto breve a Milano: cosa può includere, in concreto?» Scena realistica che mostra gestore e check-in.'),/AUTOPILOT_GRAPHIC_BRIEF_INCOMPLETE/);
@@ -107,6 +108,18 @@ assert.match(photoLedPrompt,/primi 60% superiori/);
 assert.doesNotMatch(photoLedPrompt,/Riserva una zona editoriale pulita nel TERZO SUPERIORE/);
 assert.match(carouselSlideArtDirection(1, "Presenta il dubbio"), /Copertina: mostra un contrasto/);
 assert.match(carouselSlideArtDirection(3, "Confronta i due casi"), /per un confronto mostra una tensione fisica/);
+assert.equal(editorialPlacementForContent({ format: "CAROUSEL", visualBrief: "La scrivania", slide: { position: 1, purpose: "Copertina" } }), "TOP_GRADIENT");
+const proofPlacement = editorialPlacementForContent({ format: "CAROUSEL", visualBrief: "Riflesso nello schermo", slide: { position: 3, purpose: "Prova visiva" } });
+assert.equal(proofPlacement, "EDITORIAL_PROOF");
+const proofLayout = await preflightDeterministicTypography({
+  width: 1536, height: 1920, brand: "Studio Marea", headline: "La luce entra di lato",
+  subheadline: "Lo schermo resta leggibile e il passaggio verso il cortile rimane libero.",
+  style: { layout: proofPlacement },
+});
+assert.equal(proofLayout.placement, "EDITORIAL_PROOF");
+assert.equal(proofLayout.blocks.length, 3, "the proof layout must support slide body copy");
+assert.ok(proofLayout.visualZone.height > 1000 && proofLayout.textZone.y >= proofLayout.visualZone.height);
+assert.match(carouselSlideArtDirection(5, "Chiusura con CTA"), /mostra lo stato finale/);
 const storyLayout = await preflightDeterministicTypography({ width: 1440, height: 2560, brand: "Il Tuo Property Manager",
   headline: "Il costo nascosto di ogni check-in", style: { layout: "BOTTOM_GRADIENT" } });
 assert.ok(storyLayout.blocks.every((block) => block.box.y + block.measuredHeight <= 0.8 * 2560), "copy stays above Story controls");
@@ -206,7 +219,7 @@ assert.equal(result.mediaManager.responseId, "resp_media_test");
 assert.equal(result.mediaManager.requestId, "req_media_test");
 assert.equal(result.quality, "high");
 assert.equal(result.outputFormat, "png");
-assert.equal(result.promptVersion, "2026-12-02-images-2.5");
+assert.equal(result.promptVersion, IMAGE_PROMPT_VERSION);
 assert.equal(result.mimeType, "image/png");
 assert.equal(result.requestId, "req_image_test");
 assert.match(result.generationPrompt, /Palette del profilo da rispettare/);
@@ -272,7 +285,12 @@ let paidImagesAttempted = 0;
 let cheapMediaCalls = 0;
 const poorDirectorFetcher:typeof fetch = async (input,init) => {
   const url=String(input);
-  if(url.endsWith("/responses")) {cheapMediaCalls++;return fetcher(input,init);}
+  if(url.endsWith("/responses")) {
+    cheapMediaCalls++;
+    const supplied = await (await fetcher(input,init)).json();
+    const concept = JSON.parse(supplied.output_text);
+    return Response.json({ ...supplied, output_text: JSON.stringify({ ...concept, visualIntent: "Trasmettere ordine e professionalità" }) });
+  }
   if(url.endsWith("/images/generations")) paidImagesAttempted++;
   throw Error("EXPENSIVE_IMAGE_PROVIDER_MUST_NOT_RUN");
 };
@@ -287,6 +305,13 @@ await assert.rejects(
 );
 assert.equal(cheapMediaCalls,1);
 assert.equal(paidImagesAttempted,0,"a weak creative director output cannot spend on Images 2");
+await assert.rejects(() => generateOpenAIImage({
+  apiKey:"sk-fake-not-real",profileName:"Studio Marea",industry:"Progettazione interni",
+  tone:"Professionale",provider:"INSTAGRAM",format:"CAROUSEL",
+  visualBrief:"Dettaglio della finestra riflessa nello schermo.", fetcher:poorDirectorFetcher,
+}), /OPENAI_CREATIVE_CONCEPT_REJECTED:EDITORIAL_CONCEPT_NOT_PROVEN/);
+assert.equal(cheapMediaCalls,2);
+assert.equal(paidImagesAttempted,0,"non-economic carousel also rejects generic concepts before image spend");
 
 console.log("PASS OpenAI image contract: Media Manager OpenAI precede esclusivamente GPT-Image-2.5 Sunburst; qualità high, formato PNG e metadati tracciati.");
 
