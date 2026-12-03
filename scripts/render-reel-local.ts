@@ -14,6 +14,7 @@ import { longestNarrationPause, loudnessQa, measureLoudness, narrationMixFilter,
 import { changeAudioTempo, extractFrame, REEL_FPS, renderReel, type ReelCaptionInput, type ReelSceneInput } from "../api/_lib/reel/reel-render.js";
 import { buildReelScriptPrompt, narrationText, validateReelScript, type ReelScript, type ReelSource } from "../api/_lib/reel/reel-script.js";
 import { localMotionShot, renderLocalMotion } from "./reel-local-motion.js";
+import { renderLocalCartoon } from "./reel-local-cartoon.js";
 import { checkLocalVideoRuntime, renderLocalShot } from "./reel-local-video.js";
 
 type SpeechRange = { start: number; end: number; sceneEnd: number };
@@ -112,10 +113,11 @@ async function main() {
   const previousRender = flags.find(flag => flag.startsWith("--rimonta="))?.slice("--rimonta=".length);
   const audioOnly = flags.includes("--solo-voce");
   const cinematic = flags.includes("--cinematografico");
-  if (!briefPath || !folder || (audioOnly && cinematic) || (savedScript && previousRender)
+  const cartoon = flags.includes("--cartone");
+  if (!briefPath || !folder || [audioOnly, cinematic, cartoon].filter(Boolean).length > 1 || (savedScript && previousRender)
       || flags.includes("--copione=") || flags.includes("--rimonta=")
-      || flags.some(flag => !["--solo-voce", "--cinematografico", "--copione=" + savedScript, "--rimonta=" + previousRender].includes(flag))) {
-    throw new Error("Uso: npm run reel:locale -- <brief.json> <cartella> [--solo-voce | --cinematografico] [--copione=<file.json> | --rimonta=<cartella>]");
+      || flags.some(flag => !["--solo-voce", "--cinematografico", "--cartone", "--copione=" + savedScript, "--rimonta=" + previousRender].includes(flag))) {
+    throw new Error("Uso: npm run reel:locale -- <brief.json> <cartella> [--solo-voce | --cinematografico | --cartone] [--copione=<file.json> | --rimonta=<cartella>]");
   }
   const brief = JSON.parse(await readFile(briefPath, "utf8")) as { version?: number; source?: ReelSource; duration?: unknown };
   const duration = normalizeDurationPolicy(brief.duration, "CONTENT");
@@ -129,6 +131,10 @@ async function main() {
     : await planLocally(brief.source, duration);
   const scriptErrors = localScriptErrors(script, brief.source, duration);
   if (scriptErrors.length) throw new Error("Copione respinto: " + scriptErrors.join(", "));
+  const narration = script.scenes.map(scene => scene.voiceover).join(" ");
+  const checkinExample = /\bcheck[\s‑–-]*in\b/i.test(brief.source.topic) &&
+    [/portone/i, /chiav/i, /percors/i].every(term => term.test(narration));
+  if (cartoon && !checkinExample) throw new Error("Il cartone locale attuale richiede un copione di check-in con portone, chiave e percorso.");
   const destination = resolve(folder);
   await mkdir(destination, { recursive: true });
   const dir = await mkdtemp(join(destination, "reel-"));
@@ -173,9 +179,6 @@ async function main() {
   const scale = voiceSeconds / originalSeconds;
   const accent = brief.source.direction?.brand.accent ?? null;
   const palette = brief.source.direction?.brand.palette ?? [];
-  const narration = script.scenes.map(scene => scene.voiceover).join(" ");
-  const checkinExample = /\bcheck[\s‑–-]*in\b/i.test(brief.source.topic) &&
-    [/portone/i, /chiav/i, /percors/i].every(term => term.test(narration));
   const shots: ReelSceneInput[] = [];
   const captions: ReelCaptionInput[] = [];
   const motion: ReelMotionOverlay[] = [];
@@ -199,6 +202,8 @@ async function main() {
       const prompt = sceneIndex === lastScene ? base + " Continue the physical action from a different framing, with the same props and lighting." : base;
       const seed = createHash("sha256").update(prompt).digest().readUInt32LE(0);
       await renderLocalShot(prompt, seconds, seed, output);
+    } else if (cartoon) {
+      await renderLocalCartoon(localMotionShot(scene.voiceover, scene.visualBrief), palette, seconds, output);
     } else {
       await renderLocalMotion(scene.voiceover, scene.visualBrief, palette, seconds, output, checkinExample);
     }
@@ -247,7 +252,7 @@ async function main() {
     duration: probe.durationSeconds, width: probe.width, height: probe.height,
     loudnessLufs: loudness.integratedLufs, truePeakDb: loudness.truePeakDb, durationPolicy: duration,
     longestDetectedPauseSeconds: pause, narration: "Kokoro if_sara",
-    video: cinematic ? "Wan2.1 T2V 1.3B" : "Blender Eevee 3D", apiCostUsd: 0,
+    video: cinematic ? "Wan2.1 T2V 1.3B" : cartoon ? "Cartone 2D locale" : "Blender Eevee 3D", apiCostUsd: 0,
     status: "REVIEW_REQUIRED", caption: script.caption, hashtags: script.hashtags,
   }, null, 2));
   console.log("Reel da rivedere: " + output);
