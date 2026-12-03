@@ -413,7 +413,7 @@ export function CalendarPage() {
         <button type="button" className="today-button" onClick={() => setFocusDateKey(todayKey(selectedProfile.timezone))}>Oggi</button>
       </header>
 
-      {viewMode === "MONTH" && <div className="month-scroll"><div className="month-grid">
+      {viewMode === "MONTH" && <div className="month-scroll" role="region" tabIndex={0} aria-label="Calendario mensile, scorri orizzontalmente"><div className="month-grid">
         {WEEK_HEADERS.map((label, index) => <div className={`weekday-header ${index >= 5 ? "weekend" : ""}`} key={label}>{label}</div>)}
         {monthCells.map((cell, index) => {
           if (!cell) return <div className="calendar-day outside" key={`blank-${index}`} />;

@@ -217,7 +217,17 @@ function rowsForTable(table, url) {
   } }];
   if (table === "content_carousel_slides" || table === "assets" || table === "schedules") return [];
   if (table === "profile_entitlements" || table === "capability_usage_buckets") return [];
-  if (table === "brand_profiles" || table === "website_scans" || table === "website_scan_pages") return [];
+  if (table === "website_scans") return [{
+    id: "10000000-0000-4000-8000-000000000010", state: "COMPLETE", root_url: profile.website_url,
+    discovered_pages: 1, analyzed_pages: 1, skipped_pages: 0, failed_pages: 0, page_limit: 20,
+    created_at: updatedAt, finished_at: updatedAt, error: null,
+  }];
+  if (table === "website_pages") return [{
+    id: "10000000-0000-4000-8000-000000000011",
+    url: profile.website_url + "/analisi-di-una-pagina-con-un-indirizzo-che-deve-poter-andare-a-capo",
+    status: "ANALYZED", title: "Pagina di prova", depth: 1, skip_reason: null, error: null,
+  }];
+  if (table === "brand_profiles") return [];
   return [];
 }
 
@@ -231,6 +241,13 @@ async function installFixtureRoutes(page, { authenticated = true, socialFailure 
     if (url.hostname === dataApiHost) {
       if (method === "OPTIONS") {
         await route.fulfill({ status: 204, headers: cors(base) });
+        return;
+      }
+      if (method === "POST" && url.pathname.endsWith("/rpc/customer_ai_budget_overview")) {
+        await route.fulfill({ headers: cors(base), json: [{
+          account_hard_cap_eur: 50, account_spend_eur: 0, account_remaining_eur: 50,
+          activity_hard_cap_eur: 20, activity_spend_eur: 0, activity_remaining_eur: 20,
+        }] });
         return;
       }
       if (!["GET", "HEAD"].includes(method)) {
@@ -298,6 +315,16 @@ async function installFixtureRoutes(page, { authenticated = true, socialFailure 
 
     if (url.origin === base && method === "GET" && url.pathname === "/api/render/status") {
       await route.fulfill({ json: { engine: { ready: false, missing: ["REEL_ENGINE_ENABLED"], dryRunAvailable: false }, jobs: [] } });
+      return;
+    }
+
+    if (url.origin === base && method === "GET" && url.pathname === "/api/assets") {
+      await route.fulfill({ json: { assets: [], variants: [] } });
+      return;
+    }
+
+    if (url.origin === base && method === "GET" && url.pathname === "/api/ai-budget-recommendation") {
+      await route.fulfill({ json: { recommendation: null } });
       return;
     }
 
@@ -370,6 +397,8 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
 
   try {
     await open(page, "/app/dashboard", "I tuoi social, sotto controllo.");
+    assert.equal(await page.locator("main h1").count(), 1, label + " dashboard main heading");
+    await page.locator(".studio-command-next").getByRole("heading", { name: "1 uscita oltre la data prevista" }).waitFor();
     await page.locator(".dashboard-issues").getByText("1 uscita oltre la data prevista").waitFor();
     await page.locator(".dashboard-schedule").getByText("In attesa · simulazione Meta", { exact: true }).waitFor();
     assert.equal(await page.locator(".dashboard-schedule .dashboard-list article").count(), 1, label + " upcoming list excludes overdue jobs");
@@ -378,7 +407,7 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
     assert.equal(await page.locator(".creator-ig-frame").count(), 0, label + " must not render a fictional Instagram preview");
     if (process.env.UI_QA_SCREENSHOTS === "1" && [390, 1440].includes(viewport.width)) {
       mkdirSync("qa-artifacts", {recursive:true});
-      await page.screenshot({path:`qa-artifacts/dashboard-${viewport.width}.png`, fullPage:true, animations:"disabled"});
+      await page.screenshot({ path: `qa-artifacts/dashboard-${viewport.width}.png`, animations: "disabled" });
     }
     await assertNoDocumentOverflow(page, label + " dashboard");
 
@@ -392,6 +421,12 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
     }
 
     if (!desktop) {
+      const dock = await page.locator(".mobile-nav").boundingBox();
+      const summary = await page.locator(".studio-command-metrics").boundingBox();
+      assert.ok(dock && summary && summary.y + summary.height < dock.y, label + " dashboard metrics obscured by the dock " + JSON.stringify({ dock, summary }));
+      const headerBrand = await page.locator(".mobile-header > a").boundingBox();
+      const headerProfile = await page.locator(".mobile-header-profile").boundingBox();
+      assert.ok(headerBrand && headerProfile && headerBrand.x + headerBrand.width < headerProfile.x, label + " mobile header controls overlap");
       const more = page.getByRole("button", { name: "Apri altre sezioni" });
       const box = await more.boundingBox();
       assert.ok(box && box.height >= 44, label + " Altro touch target below 44px");
@@ -401,8 +436,13 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
       for (const name of ["Attività","Brand","Sito","Revisioni","Libreria","Analytics","Apprendimento","Impostazioni"]) {
         await dialog.getByRole("link", { name, exact: true }).waitFor({ state: "visible" });
       }
-      await page.getByRole("button", { name: "Chiudi menu" }).click();
+      const signOut = dialog.getByRole("button", { name: "Esci" });
+      await signOut.focus();
+      await page.keyboard.press("Tab");
+      assert.equal(await dialog.getByRole("combobox").evaluate((node) => node === document.activeElement), true, label + " menu keeps keyboard focus");
+      await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
+      assert.equal(await more.evaluate((node) => node === document.activeElement), true, label + " menu restores keyboard focus");
     }
 
     await open(page, "/app/contenuti", "Il tuo piano editoriale");
@@ -419,8 +459,11 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
     if (process.env.UI_QA_SCREENSHOTS === "1" && [390, 1440].includes(viewport.width)) {
       mkdirSync("qa-artifacts", {recursive:true});
       await page.locator(".editorial-preferences summary").click();
-      await page.evaluate(() => { window.scrollTo(0, 0); if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
-      await page.screenshot({path:`qa-artifacts/contenuti-${viewport.width}.png`,fullPage:true,animations:"disabled"});
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        window.scrollTo({ top: 0, behavior: "instant" });
+      });
+      await page.screenshot({ path: `qa-artifacts/contenuti-${viewport.width}.png`, animations: "disabled" });
     }
 
     await open(page, "/app/approvazioni", "Revisione contenuti");
@@ -437,6 +480,10 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
     await assertNoDocumentOverflow(page, label + " approvals");
 
     await open(page, "/app/calendario", "Calendario contenuti");
+    await page.getByRole("button", { name: "Mese", exact: true }).click();
+    const monthScroll = page.getByRole("region", { name: "Calendario mensile, scorri orizzontalmente" });
+    await monthScroll.waitFor({ state: "visible" });
+    await assertNoDocumentOverflow(page, label + " calendar month");
     await page.getByRole("button", { name: "Settimana", exact: true }).click();
     const weekScroll = page.locator(".calendar-week-scroll");
     await weekScroll.waitFor({ state: "visible" });
@@ -465,6 +512,18 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
     await open(page, "/app/profili", "Le tue attività");
     await page.locator(".profile-card h2", { hasText: "UI QA" }).waitFor({ state: "visible" });
     await assertNoDocumentOverflow(page, label + " profiles");
+
+    for (const [path, heading, content] of [
+      ["/app/brand", "Identità dell’attività", ".brand-edit-grid"],
+      ["/app/sito", "Analisi pagina per pagina", ".panel"],
+      ["/app/libreria", "Immagini", ".panel"],
+      ["/app/apprendimento", "Ottimizzazione progressiva", ".panel"],
+      ["/app/impostazioni", profile.name, ".panel"],
+    ]) {
+      await open(page, path, heading);
+      await page.locator("main " + content).first().waitFor({ state: "visible" });
+      await assertNoDocumentOverflow(page, label + " " + path);
+    }
 
     const rendered = await page.locator("body").innerText();
     for (const forbidden of ["fixture-session-token","DATABASE_URL","SOCIAL_TOKEN_KEY","OPENAI_API_KEY","postgresql://"]) {
@@ -561,8 +620,10 @@ try {
     await verifyGoogleAccountLink(browser);
   } else {
   for (const item of [
+    { viewport: { width: 320, height: 720 }, label: "320x720" },
     { viewport: { width: 1440, height: 900 }, label: "1440x900" },
     { viewport: { width: 1280, height: 720 }, label: "1280x720" },
+    { viewport: { width: 768, height: 1024 }, label: "768x1024" },
     { viewport: { width: 390, height: 844 }, label: "390x844" },
     { viewport: { width: 360, height: 800 }, label: "360x800" },
   ]) await verifyAuthenticatedViewport(browser, item.viewport, item.label);

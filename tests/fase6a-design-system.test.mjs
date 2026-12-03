@@ -7,9 +7,10 @@ const auth = readFileSync("src/pages/auth-pages.tsx", "utf8");
 const css = readFileSync("src/design-system.css", "utf8");
 const main = readFileSync("src/main.tsx", "utf8");
 
-assert.match(css, /--color-brand-500:#19c95d/, "canonical bright-green brand token missing");
-assert.match(css, /--color-ink-950:#111713/, "canonical anthracite text token missing");
-assert.match(css, /--color-surface:#ffffff/, "white surface token missing");
+assert.match(css, /--color-pine:#183a30/, "pine action color missing");
+assert.match(css, /--color-ink-950:#162720/, "ink color missing");
+assert.match(css, /--color-surface:#fffefa/, "warm surface color missing");
+assert.match(css, /--font-display:Georgia,/, "editorial display typeface missing");
 assert.match(css, /--space-10:40px/, "spacing scale incomplete");
 assert.match(css, /--radius-lg:20px/, "radius scale incomplete");
 assert.match(css, /:focus-visible/, "keyboard focus treatment missing");
