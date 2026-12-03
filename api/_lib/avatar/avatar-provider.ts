@@ -52,7 +52,7 @@ export interface AvatarVideoProvider {
   /** Starts the provider's own consent capture; returns the link the subject must open. */
   startConsent(groupId: string): Promise<{ consentUrl: string | null }>;
   identityStatus(avatarId: string): Promise<{ status: IdentityStatus; error: string | null }>;
-  renderTalkingVideo(input: { avatarId: string; voiceId: string | null; script: string }): Promise<{ renderId: string }>;
+  renderTalkingVideo(input: { avatarId: string; audioUrl: string; idempotencyKey: string }): Promise<{ renderId: string }>;
   renderStatus(renderId: string): Promise<{ status: AvatarRenderStatus; videoUrl: string | null; durationSeconds: number | null; error: string | null }>;
 }
 
@@ -117,8 +117,12 @@ export function createHeyGenProvider(input: { apiKey: string; fetcher?: Fetcher;
       if (status === "failed") return { status: "FAILED", error: str((data.error as Record<string, unknown> | undefined)?.message) ?? "training_failed" };
       return { status: "READY", error: null };
     },
-    async renderTalkingVideo({ avatarId, voiceId, script }) {
-      const data = await heygenJson(fetcher, input.apiKey, "/v3/videos", { method: "POST", body: JSON.stringify({ type: "avatar", avatar_id: avatarId, engine: { type: engine }, ...(voiceId ? { voice_id: voiceId } : {}), script }) });
+    async renderTalkingVideo({ avatarId, audioUrl, idempotencyKey }) {
+      const data = await heygenJson(fetcher, input.apiKey, "/v3/videos", {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify({ type: "avatar", avatar_id: avatarId, engine: { type: engine }, audio_url: audioUrl, aspect_ratio: "9:16", resolution: "1080p" }),
+      });
       const renderId = str(data.video_id) ?? str(data.id);
       if (!renderId) throw new AvatarProviderError("HEYGEN_RESPONSE_INVALID", false);
       return { renderId };

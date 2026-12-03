@@ -60,17 +60,21 @@ export function createAvatarReelRuntime(env: Env, base: ReelDeps, options: { dry
     }
   }
 
-  async function liveClip(job: RenderJob, script: string, targetSeconds: number) {
-    const setup = await sql`select provider_avatar_id, provider_voice_id, face_status from public.avatar_setups where profile_id=${job.profile_id}::uuid` as unknown as Array<{ provider_avatar_id: string | null; provider_voice_id: string | null; face_status: string }>;
+  async function liveClip(job: RenderJob, audioPathname: string | undefined, targetSeconds: number) {
+    if (!audioPathname || !pathnameBelongsTo(audioPathname, job.profile_id)) throw new ReelPipelineError("REEL_AVATAR_NARRATION_MISSING", false);
+    const setup = await sql`select provider_avatar_id, face_status from public.avatar_setups where profile_id=${job.profile_id}::uuid` as unknown as Array<{ provider_avatar_id: string | null; face_status: string }>;
     if (setup[0]?.face_status !== "READY" || !setup[0].provider_avatar_id) throw new ReelPipelineError("AVATAR_NOT_READY", false);
     const provider = createLiveAvatarProvider(options.provider, env);
     const estimate = estimateAvatarRenderUsd(options.provider, targetSeconds) ?? 0;
     const result = await base.metered({
       capability: "video.avatar.render",
-      idempotencyKey: `avatar-render:v1:${job.id}`,
+      idempotencyKey: `avatar-render:v2:${job.id}`,
       estimatedUsd: estimate,
       run: async () => {
-        const { renderId } = await provider.renderTalkingVideo({ avatarId: setup[0].provider_avatar_id!, voiceId: setup[0].provider_voice_id, script });
+        const audioUrl = await privateUrl(audioPathname);
+        const { renderId } = await provider.renderTalkingVideo({
+          avatarId: setup[0].provider_avatar_id!, audioUrl, idempotencyKey: job.id,
+        });
         for (let attempt = 0; attempt < 120; attempt += 1) {
           await new Promise((resolve) => setTimeout(resolve, 5_000));
           const status = await provider.renderStatus(renderId);
@@ -99,6 +103,6 @@ export function createAvatarReelRuntime(env: Env, base: ReelDeps, options: { dry
     storePrivate,
     privateUrl,
     fetchPrivate,
-    avatarClip: (job, input) => (options.dryRun ? simulatedClip(job, input.targetSeconds) : liveClip(job, input.script, input.targetSeconds)),
+    avatarClip: (job, input) => (options.dryRun ? simulatedClip(job, input.targetSeconds) : liveClip(job, input.audioPathname, input.targetSeconds)),
   };
 }

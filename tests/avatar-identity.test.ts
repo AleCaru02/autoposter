@@ -81,8 +81,8 @@ assert.throws(() => createLiveAvatarProvider("HEYGEN", { HEYGEN_API_KEY: "k" }),
   assert.equal(calls[0].key, "test-key");
   assert.equal((await heygen.startConsent("group_1")).consentUrl, "https://heygen.example/consent/abc");
   assert.equal((await heygen.identityStatus("look_1")).status, "TRAINING");
-  assert.deepEqual(await heygen.renderTalkingVideo({ avatarId: "look_1", voiceId: "voice_1", script: "Ciao" }), { renderId: "vid_1" });
-  assert.deepEqual(calls[3].body, { type: "avatar", avatar_id: "look_1", engine: { type: "heygen-avatar-6" }, voice_id: "voice_1", script: "Ciao" });
+  assert.deepEqual(await heygen.renderTalkingVideo({ avatarId: "look_1", audioUrl: "https://signed.example/sara.wav", idempotencyKey: "test-job" }), { renderId: "vid_1" });
+  assert.deepEqual(calls[3].body, { type: "avatar", avatar_id: "look_1", engine: { type: "heygen-avatar-6" }, audio_url: "https://signed.example/sara.wav", aspect_ratio: "9:16", resolution: "1080p" });
   assert.deepEqual(await heygen.renderStatus("vid_1"), { status: "COMPLETED", videoUrl: "https://cdn.example/v.mp4", durationSeconds: 31.2, error: null });
   await assert.rejects(heygen.renderStatus("missing"), (error: unknown) => error instanceof AvatarProviderError && error.code === "HEYGEN_HTTP_404" && !error.retryable);
 }
@@ -106,6 +106,9 @@ try {
   const clipPath = join(dir, "clip.mp4");
   assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=40", "-f", "lavfi", "-i", "sine=frequency=180:duration=40", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", clipPath], { timeoutMs: 120_000 })).code, 0);
   const clip = new Uint8Array(readFileSync(clipPath));
+  const wavPath = join(dir, "sara.wav");
+  assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=180:duration=36", wavPath], { timeoutMs: 30_000 })).code, 0);
+  const audio = new Uint8Array(readFileSync(wavPath));
   const privateFiles = new Map<string, Uint8Array>();
   const publicStores: string[] = [];
   const calls = { avatar: 0, saved: 0, cost: 0 };
@@ -115,7 +118,7 @@ try {
     metered: async (input) => { const result = await input.run(); return { value: result.value, costUsd: 0 }; },
     generateScript: async (src, options) => ({ value: dryRunScript(src, options.policy), usage: [] }),
     generateSceneImage: async () => { throw new Error("no stills in an avatar Reel"); },
-    synthesize: async () => { throw new Error("no separate TTS in an avatar Reel"); },
+    synthesize: async () => ({ value: { audio, model: "fal-ai/kokoro/italian", voice: "if_sara", mimeType: "audio/wav" }, usage: [] }),
     store: async (_job, name): Promise<StoredArtifact> => { publicStores.push(name); throw new Error("public store must not be used"); },
     fetchArtifact: async (url) => privateFiles.get(url.replace("signed://", ""))!,
     saveStep: async (_job, patch) => { calls.saved += 1; calls.cost += patch.costDeltaUsd; },
@@ -123,6 +126,7 @@ try {
     provider: "HEYGEN",
     avatarClip: async (job, input) => {
       calls.avatar += 1;
+      if (live) assert.match(input.audioPathname ?? "", /^identity\/.*\/voice\.wav$/);
       const key = `identity/${job.profile_id}/renders/${job.id}/avatar.mp4`;
       privateFiles.set(key, clip);
       return { pathname: key, seconds: 40, simulated: !live, costUsd: live ? Number((input.targetSeconds * 4.83 / 60).toFixed(4)) : 0 };
@@ -135,7 +139,7 @@ try {
       return { url: `private:${key}`, pathname: key, sizeBytes: body.byteLength, contentType };
     },
   });
-  const newJob = (id: string, dryRun: boolean): RenderJob => ({ id, profile_id: P1, source_variant_id: null, step: "SCRIPT", steps_completed: 0, steps_total: 4, attempt_count: 1, max_attempts: 3, claim_token: "44444444-4444-4444-8444-444444444444", artifacts: {}, cost_usd: 0, dry_run: dryRun, duration: { minSeconds: 20, maxSeconds: 40, source: "DEFAULT" }, kind: "REEL_AVATAR" });
+  const newJob = (id: string, dryRun: boolean): RenderJob => ({ id, profile_id: P1, source_variant_id: null, step: "SCRIPT", steps_completed: 0, steps_total: 4, attempt_count: 1, max_attempts: 3, claim_token: "44444444-4444-4444-8444-444444444444", artifacts: {}, cost_usd: 0, dry_run: dryRun, duration: { minSeconds: 30, maxSeconds: 40, source: "CONTENT" }, kind: "REEL_AVATAR" });
 
   const job = newJob("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", true);
   const result = await advanceAvatarReelJob(job, makeDeps(false), { deadlineAt: Number.POSITIVE_INFINITY });
@@ -150,7 +154,7 @@ try {
   assert.deepEqual(publicStores, [], "nothing written to the public Reel store");
   const probe = job.artifacts.video!.probe;
   assert.equal(`${probe.width}x${probe.height} ${probe.videoCodec}/${probe.audioCodec} ${probe.fps}`, "1080x1920 h264/aac 30");
-  assert.ok(probe.durationSeconds >= 19.5 && probe.durationSeconds <= 40.25, `duration ${probe.durationSeconds}`);
+  assert.ok(probe.durationSeconds >= 30 && probe.durationSeconds <= 40.25, `duration ${probe.durationSeconds}`);
   assert.ok(Math.abs(job.artifacts.video!.loudness!.integratedLufs + 14) <= 2, `loudness ${job.artifacts.video!.loudness!.integratedLufs}`);
   assert.equal(job.artifacts.qa?.technical, "PASS");
 

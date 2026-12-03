@@ -9,8 +9,8 @@ import { reelStorageConfigured } from "./_lib/reel/reel-storage.js";
 import { renderSelfTest } from "./_lib/reel/reel-selftest.js";
 import { createDryRunReelRuntime, dryRunAllowed } from "./_lib/reel/reel-dry-run.js";
 import { checkOpenAiModelAccess } from "./_lib/reel/openai-access.js";
-import { REEL_TTS_MODEL } from "./_lib/reel/openai-tts.js";
-import { REALTIME_NARRATION_MODEL, reelUsesRealtimeVoice } from "./_lib/reel/openai-realtime-voice.js";
+import { REEL_SCRIPT_MODEL } from "./_lib/reel/reel-script.js";
+import { saraNarrationConfigured } from "./_lib/reel/sara-tts.js";
 import { enqueueAutoReelPilot, reviewAutoReelPilot } from "./_lib/reel/auto-reel.js";
 import { dispatchContinuation, parseContinuationQuery } from "./_lib/reel/render-continuation.js";
 import type { RenderJob } from "./_lib/reel/reel-pipeline.js";
@@ -47,6 +47,7 @@ export function reelEngineReadiness(env: Record<string, string | undefined> = pr
   if (env.REEL_ENGINE_ENABLED?.trim().toLowerCase() !== "true") missing.push("REEL_ENGINE_ENABLED");
   if (!env.DATABASE_URL) missing.push("DATABASE_URL");
   if (!env.OPENAI_API_KEY) missing.push("OPENAI_API_KEY");
+  if (!saraNarrationConfigured(env)) missing.push("FAL_KEY");
   if (!reelStorageConfigured(env)) missing.push("BLOB_READ_WRITE_TOKEN");
   return { ready: missing.length === 0, missing };
 }
@@ -215,8 +216,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (req.query.check === "openai") {
         // Model metadata only: no generation, no cost. Never returns the key.
         if (!process.env.OPENAI_API_KEY) return res.status(200).json({ ready: false, error: "OPENAI_API_KEY_MISSING" });
-        const model = reelUsesRealtimeVoice(process.env.REEL_VOICE_BACKEND) ? REALTIME_NARRATION_MODEL : REEL_TTS_MODEL;
-        return res.status(200).json(await checkOpenAiModelAccess(process.env.OPENAI_API_KEY, model));
+        return res.status(200).json(await checkOpenAiModelAccess(process.env.OPENAI_API_KEY, REEL_SCRIPT_MODEL));
       }
       return res.status(200).json(await renderSelfTest());
     } catch (reason) {
@@ -242,7 +242,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const entitlement = new EntitlementUsageService(process.env.DATABASE_URL);
       const entitled = cinematic && (await entitlement.canUseCapability(profileId, cinematicCapability(provider), provider ? cinematicShotCount(WAVESPEED_VOICE_POLICY, provider) : 1)).allowed;
       const hasJobs = provider !== "WAVESPEED" || (await entitlement.canUseCapability(profileId, "video.reel.budget.script")).allowed;
-      const durations = provider === "WAVESPEED" ? [[WAVESPEED_VOICE_POLICY.minSeconds, WAVESPEED_VOICE_POLICY.maxSeconds]] : [[15, 30], [20, 40], [30, 60]];
+      const durations = provider === "WAVESPEED" ? [[WAVESPEED_VOICE_POLICY.minSeconds, WAVESPEED_VOICE_POLICY.maxSeconds]] : [[30, 40], [40, 50], [30, 60]];
       const cinematicQuotes = cinematic && entitled && hasJobs ? Object.fromEntries(durations.flatMap(([minSeconds, maxSeconds]) => {
         const cap = cinematicMaxUsd({ minSeconds, maxSeconds, source: "CONTENT" }, cinematic.rateUsd, provider);
         return cap <= cinematic.maxUsd + 1e-9 ? [[`${minSeconds}-${maxSeconds}`, cap]] : [];
@@ -254,7 +254,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (req.method !== "POST") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
       const dryRun = req.body?.dryRun === true;
       if (dryRun && !dryRunAllowed()) return res.status(403).json({ error: "REEL_DRY_RUN_NOT_ALLOWED" });
-      const missing = dryRun ? readiness.missing.filter((key) => key !== "OPENAI_API_KEY") : readiness.missing;
+      const missing = dryRun ? readiness.missing.filter((key) => key !== "OPENAI_API_KEY" && key !== "FAL_KEY") : readiness.missing;
       if (missing.length) return res.status(409).json({ error: "REEL_ENGINE_NOT_CONFIGURED", missing });
       const sourceVariantId = String(req.body?.sourceVariantId ?? "");
       const requestId = String(req.body?.requestId ?? "");
@@ -263,6 +263,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const kind = req.body?.kind === "REEL_AVATAR" ? "REEL_AVATAR" : "REEL_FACELESS";
       const wantsCinematic = req.body?.cinematic === true;
       if (wantsCinematic && (dryRun || kind === "REEL_AVATAR")) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
+      if (!wantsCinematic && !dryRun && kind === "REEL_FACELESS")
+        return res.status(409).json({ error: "REEL_CINEMATIC_MOTION_REQUIRED" });
       const cinematic = wantsCinematic ? authorizeCinematicQuote(cinematicConfig(process.env), req.body?.duration, req.body?.approvedMaxCostUsd) : undefined;
       if (cinematic) {
         const policy = normalizeDurationPolicy(req.body.duration, "CONTENT")!;

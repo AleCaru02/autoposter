@@ -6,7 +6,7 @@ import { REEL_MOTION_KINDS, validMotionDirection, type ReelMotionDirection } fro
 /**
  * Reel scene planner. It does NOT invent a new message: it adapts an existing, already
  * written content variant (hook, caption, CTA) into a vertical video script whose length follows
- * the job duration policy (default 20-40 s).
+ * the job duration policy (default 30–60 s).
  * A deterministic guard rejects numbers and social proof not present in the source.
  */
 export const REEL_SCRIPT_MODEL = "gpt-5.6-terra";
@@ -176,7 +176,7 @@ export type ScriptRequestOptions = { policy?: Pick<ReelDurationPolicy, "minSecon
 export function scriptLengthInstructions(policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">, exactScenes?: number) {
   const targets = scriptTargets(policy);
   const shots = exactScenes ? `Usa esattamente ${exactScenes} scene. La prima occupa circa un quinto della durata e le altre hanno la stessa lunghezza. Distribuisci le parole allo stesso modo.` : `Usa da ${targets.minScenes} a ${targets.maxScenes} scene.`;
-  return `Durata obbligatoria del Reel: ${policy.minSeconds}-${policy.maxSeconds} secondi parlati. Il voiceover complessivo (somma di tutte le scene) deve avere tra ${targets.minWords} e ${targets.maxWords} parole: conta le parole prima di rispondere. ${shots}`;
+  return `Durata complessiva del Reel: ${policy.minSeconds}-${policy.maxSeconds} secondi. Il voiceover complessivo (somma di tutte le scene) deve avere tra ${targets.minWords} e ${targets.maxWords} parole: conta le parole prima di rispondere. ${shots}`;
 }
 
 export async function generateReelScript(input: { apiKey: string; source: ReelSource; fetcher?: typeof fetch } & ScriptRequestOptions) {
@@ -195,9 +195,9 @@ export async function generateReelScript(input: { apiKey: string; source: ReelSo
         "Rispetta tema, obiettivo, pilastro, taglio e intento editoriali del contenuto di partenza. Conserva la CTA editoriale esatta nel campo cta quando è indicata; se è una stringa vuota chiudi senza invito all'azione. Non sostituire l'argomento con un altro per inserire il marchio.",
         "Usa il nome del profilo nella sua forma esatta soltanto se pertinente al racconto. Non inventare nomi, clienti, loghi o persone che rappresentino il profilo. Applica la palette e lo stile del profilo quando il soggetto lo permette, con accenti leggibili nei dettagli e nel montaggio.",
         scriptLengthInstructions(policy, input.exactScenes),
-        input.fixedDurationSeconds ? `Il montaggio dura esattamente ${input.fixedDurationSeconds} secondi. Punta alla parte alta dell'intervallo di parole per una lettura naturale di 27–29 secondi. Lascia il finale per un invito breve, accompagnato da un'azione che continua durante la pausa.` : "",
+        input.fixedDurationSeconds ? `Il montaggio dura esattamente ${input.fixedDurationSeconds} secondi. Punta a una lettura naturale che lasci meno di un secondo al finale. Lascia il finale per un invito breve, accompagnato da un'azione che continua durante la pausa.` : "",
         "Se la fonte è lunga, seleziona i punti più utili invece di comprimerli tutti: meglio meno concetti detti bene.",
-        "Lingua: italiano contemporaneo parlato. Alterna frasi brevi e medie, usa punteggiatura per le pause e parole familiari. Niente premesse da presentatore, slogan generici, indicazioni di recitazione, emoji o hashtag nel voiceover.",
+        "Lingua: italiano contemporaneo parlato. Alterna frasi brevi e medie, usa virgole per il respiro e parole familiari. Scrivi i numeri e le sigle come si pronunciano. Evita ellissi, pause teatrali e sequenze difficili da articolare. Niente premesse da presentatore, slogan generici, indicazioni di recitazione, emoji o hashtag nel voiceover.",
         "Ogni visualBrief deve indicare come il gesto funziona nella realtà: orientamento e punto di contatto degli oggetti, anatomia, vestiti continui e posizione della mano prima e dopo l'azione. Se il gesto è complesso, mostrane un solo passaggio leggibile per scena.",
         "Regola critica: usa SOLO informazioni presenti nel contenuto sorgente. Non aggiungere numeri, prezzi, percentuali, risultati, recensioni, testimonianze, casi studio, nomi di clienti, esperienze personali o promesse non presenti nella fonte.",
         input.cinematic ? "continuity: in massimo 320 caratteri descrivi la stessa ambientazione, gli oggetti ricorrenti e i materiali, il colore e la direzione della luce che tutte le riprese devono condividere. Usa dettagli fisici riconoscibili. Le scene formano una sequenza: il risultato di una ripresa prepara l'azione della successiva." : "",

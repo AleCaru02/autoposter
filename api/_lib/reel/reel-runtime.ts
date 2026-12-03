@@ -6,8 +6,7 @@ import { normalizeBrandVisualIdentity } from "../brand-visual-identity.js";
 import { loadEditorialProfile, loadProfileBrandContext } from "../personal-brand-sources.js";
 import { CapabilityMeter } from "./capability-meter.js";
 import { generateReelScript } from "./reel-script.js";
-import { synthesizeNarration } from "./openai-tts.js";
-import { reelUsesRealtimeVoice, synthesizeRealtimeNarration } from "./openai-realtime-voice.js";
+import { synthesizeSaraNarration } from "./sara-tts.js";
 import { fetchArtifact, storeReelArtifact } from "./reel-storage.js";
 import { finalizeRenderJob, saveRenderStep } from "./render-jobs.js";
 import { ReelPipelineError, type Metered, type ReelContext, type ReelDeps, type RenderJob } from "./reel-pipeline.js";
@@ -250,15 +249,13 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
         return storeReelArtifact({ profileId: job.profile_id, jobId: job.id, name: `scene-${index}.mp4`, body: bytes, contentType: "video/mp4", token: env.BLOB_READ_WRITE_TOKEN });
       },
     } : undefined,
-    async synthesize(text, tone) {
-      if (reelUsesRealtimeVoice(env.REEL_VOICE_BACKEND)) {
-        const spoken = await synthesizeRealtimeNarration({ apiKey, text, tone, voice: env.OPENAI_REALTIME_VOICE });
-        return { value: { audio: spoken.audio, model: spoken.model, voice: spoken.voice, mimeType: "audio/wav", matchedScript: spoken.matchedScript },
-          usage: [{ operation: "REEL_TTS", model: spoken.model, inputTokens: spoken.usage.inputTokens, outputTokens: spoken.usage.outputTokens,
-            costUsd: spoken.usage.costUsd, metadata: { voice: spoken.voice, request_id: spoken.requestId, cost_basis: spoken.usage.costBasis } }] };
+    async synthesize(text) {
+      try {
+        return await synthesizeSaraNarration(env.FAL_KEY ?? "", text);
+      } catch (error) {
+        const code = error instanceof Error && /^REEL_SARA_[A-Z0-9_]+$/.test(error.message) ? error.message : "REEL_SARA_REQUEST_FAILED";
+        throw new ReelPipelineError(code, false);
       }
-      const spoken = await synthesizeNarration({ apiKey, text, tone });
-      return { value: { audio: spoken.audio, model: spoken.model, voice: spoken.voice }, usage: [{ operation: "REEL_TTS", model: spoken.model, inputTokens: null, outputTokens: null, costUsd: null, metadata: { voice: spoken.voice, characters: text.length, request_id: spoken.requestId } }] };
     },
     store: (job, name, body, contentType) => storeReelArtifact({ profileId: job.profile_id, jobId: job.id, name, body, contentType, token: env.BLOB_READ_WRITE_TOKEN }),
     fetchArtifact: (url) => fetchArtifact(url),

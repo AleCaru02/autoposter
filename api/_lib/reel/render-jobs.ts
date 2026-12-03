@@ -1,5 +1,6 @@
 import { neon } from "@neondatabase/serverless";
 import type { RenderJob, ReelArtifacts, ReelStep, ReelContext } from "./reel-pipeline.js";
+import { SARA_NARRATION_MODEL, SARA_NARRATION_VOICE } from "./sara-tts.js";
 import { normalizeDurationPolicy, resolveDurationPolicy, type ReelDurationPolicy } from "./reel-duration.js";
 import { readCinematicQuote, type CinematicQuote } from "./reel-cinematic.js";
 
@@ -128,7 +129,7 @@ export async function yieldRenderJob(sql: Sql, job: RenderJob, retryInSeconds = 
 export function classifyRenderError(code: string) {
   if (/^(AI_BUDGET_|PROVIDER_COST_BUDGET|CAPABILITY_|AUTOPILOT_IMAGE_BUDGET|MODEL_ROUTER_BLOCKED_BUDGET)/.test(code)) return { state: "BLOCKED" as const, retryable: false };
   if (/^OPENAI_[A-Z_]+_HTTP_(400|401|403|404)$/.test(code)) return { state: "FAILED" as const, retryable: false };
-  if (/^(REEL_VOICE_TOO_LONG|REEL_VOICE_TOO_SHORT|REEL_VOICE_MISSING|REEL_DURATION_INVALID)/.test(code)) return { state: "FAILED" as const, retryable: false };
+  if (/^(REEL_VOICE_TOO_LONG|REEL_VOICE_TOO_SHORT|REEL_VOICE_MISSING|REEL_VOICE_PAUSE_TOO_LONG|REEL_DURATION_INVALID)/.test(code)) return { state: "FAILED" as const, retryable: false };
   if (/^(IDENTITY_|AVATAR_(TRAINING_VIDEO_MISSING|NOT_READY|PROVIDER_NOT_ENABLED|PROVIDER_PRICE_UNKNOWN|JOB_STEP_INVALID|RENDER_FAILED)|FACELESS_JOB_STEP_INVALID|HEYGEN_HTTP_4)/.test(code)) return { state: "FAILED" as const, retryable: false };
   if (/^(REEL_SCRIPT_REJECTED|REEL_TECHNICAL_QA_FAILED|REEL_SOURCE_NOT_ELIGIBLE|REEL_STORAGE_NOT_CONFIGURED|OPENAI_NOT_CONFIGURED|REEL_RENDER_INPUTS_MISSING|REEL_SCRIPT_MISSING|REEL_VIDEO_MISSING)/.test(code)) return { state: "FAILED" as const, retryable: false };
   return { state: "FAILED" as const, retryable: true };
@@ -161,6 +162,8 @@ export async function failRenderJob(sql: Sql, job: RenderJob, code: string, mess
 export async function finalizeRenderJob(sql: Sql, job: RenderJob, context: ReelContext, artifacts: ReelArtifacts) {
   const { script, video, cover, qa } = artifacts;
   if (!script || !video || !cover || qa?.technical !== "PASS") throw new Error("REEL_FINALIZE_INCOMPLETE");
+  if (!job.dry_run && (artifacts.voice?.model !== SARA_NARRATION_MODEL || artifacts.voice.voice !== SARA_NARRATION_VOICE))
+    throw new Error("REEL_SARA_REQUIRED");
   const videoAssetId = crypto.randomUUID();
   const coverAssetId = crypto.randomUUID();
   const variantId = crypto.randomUUID();
@@ -176,7 +179,7 @@ export async function finalizeRenderJob(sql: Sql, job: RenderJob, context: ReelC
     sql`select id from public.render_jobs where id=${job.id}::uuid and claim_token=${job.claim_token}::uuid and state='RUNNING' for update`,
     sql`insert into public.assets (id,profile_id,content_id,source,kind,name,storage_url,mime_type,tags,metadata,model,cost_eur,width,height,format,quality_status,identity_status,updated_at)
         select ${videoAssetId}::uuid,${job.profile_id}::uuid,${context.contentId}::uuid,'REEL_RENDER','VIDEO',${`reel-${job.id}.mp4`},${video.url},'video/mp4',${tags}::jsonb,
-                ${JSON.stringify({ render_job_id: job.id, probe: video.probe, render_ms: video.renderMs, storage_mode: storageMode, creative_direction: script.direction ?? context.source.direction, narration: artifacts.voice ? { model: artifacts.voice.model, voice: artifacts.voice.voice, seconds: artifacts.voice.seconds } : null })}::jsonb,
+                ${JSON.stringify({ render_job_id: job.id, probe: video.probe, audio_qa: { longest_narration_pause_seconds: video.narrationPauseSeconds, loudness: video.loudness }, render_ms: video.renderMs, storage_mode: storageMode, creative_direction: script.direction ?? context.source.direction, narration: artifacts.voice ? { model: artifacts.voice.model, voice: artifacts.voice.voice, seconds: artifacts.voice.seconds } : null })}::jsonb,
                 'ffmpeg-4.1-libx264',${costEur},${video.probe.width},${video.probe.height},'9:16','PASS',${identityStatus},now()
         where exists (select 1 from public.render_jobs where id=${job.id}::uuid and claim_token=${job.claim_token}::uuid and state='RUNNING')`,
     sql`insert into public.assets (id,profile_id,content_id,source,kind,name,storage_url,mime_type,tags,metadata,model,cost_eur,width,height,format,quality_status,identity_status,updated_at)

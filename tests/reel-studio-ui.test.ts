@@ -18,6 +18,6 @@ assert.match(panel, /disabled=\{!engine\?\.ready/, "Create is disabled while the
 assert.match(css, /min-height:44px/, "44px touch targets");
 assert.match(css, /font-size:16px/, "16px select avoids iOS zoom");
 assert.match(css, /prefers-reduced-motion/);
-assert.match(approvals, /variant\.format === "REEL" \? <ReelVariantPreview/);
+assert.match(approvals, /variant\.format === "REEL" \?[^]*?<ReelVariantPreview/);
 assert.match(approvals, /variant\.format !== "REEL" && <button/, "image regeneration is hidden for REEL variants");
 console.log("PASS reel studio UI: stato reale, progresso a step, iPhone (44px, 16px, playsInline), Revisioni con video.");

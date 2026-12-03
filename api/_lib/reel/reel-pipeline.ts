@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { CapabilityKey } from "../capabilities.js";
-import { cinematicCapability, cinematicClipPrompt, cinematicClipSeconds, cinematicVisualReserveUsd, CINEMATIC_MODEL, type CinematicQuote } from "./reel-cinematic.js";
+import { cinematicCapability, cinematicClipPrompt, cinematicClipSeconds, cinematicVisualReserveUsd, CINEMATIC_MODEL, WAVESPEED_VOICE_POLICY, type CinematicQuote } from "./reel-cinematic.js";
 import { wavespeedShot, wavespeedVisualCapUsd, WAVESPEED_SHOT_COUNT } from "./wavespeed-video.js";
 import { runMediaBinary } from "./media-binaries.js";
 import { composeDeterministicTypography } from "../deterministic-text-compositor.js";
@@ -13,9 +13,10 @@ import { renderCaptionPng, splitCaptionCues, timeCaptionCues } from "./reel-capt
 import { changeAudioTempo, extractFrame, renderReel, REEL_FPS, type ReelSceneInput } from "./reel-render.js";
 import { REEL_HEIGHT, REEL_WIDTH } from "./reel-captions.js";
 import { renderMotionFrames, validMotionDirection, type ReelMotionOverlay } from "./reel-motion.js";
-import { loudnessQa, loudnormFilter, measureLoudness, probeAudioSeconds, probeReel, reelTechnicalQa, type LoudnessMeasure, type ReelProbe } from "./reel-probe.js";
+import { loudnessQa, longestNarrationPause, measureLoudness, narrationMixFilter, REEL_NARRATION_FILTER, probeAudioSeconds, probeReel, reelTechnicalQa, type LoudnessMeasure, type ReelProbe } from "./reel-probe.js";
+import { SARA_NARRATION_MODEL, SARA_NARRATION_VOICE } from "./sara-tts.js";
 import { estimateTtsCostUsd, TTS_COST_BASIS, TTS_RATES } from "./openai-tts.js";
-import { countWords, DEFAULT_REEL_DURATION, planVoiceFit, REEL_TAIL_SECONDS, scriptTargets, type ReelDurationPolicy } from "./reel-duration.js";
+import { countWords, DEFAULT_REEL_DURATION, planVoiceFit, REEL_DURATION_BOUNDS, REEL_MAX_VOICE_PAUSE_SECONDS, REEL_TAIL_SECONDS, scriptTargets, type ReelDurationPolicy } from "./reel-duration.js";
 
 /**
  * Resumable Reel pipeline. Each step is idempotent and persists its artifacts before the next
@@ -47,7 +48,7 @@ export type ReelArtifacts = {
   scenes?: Array<StoredArtifact & { index: number; kind?: "VIDEO" }>;
   clipRequests?: Array<{ index: number; requestId: string; expiresAt: number }>;
   voice?: ReelVoiceArtifact;
-  video?: StoredArtifact & { probe: ReelProbe; renderMs: number; loudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb" | "lra">; narrationLoudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb"> };
+  video?: StoredArtifact & { probe: ReelProbe; renderMs: number; loudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb" | "lra">; narrationLoudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb">; narrationPauseSeconds?: number };
   cover?: StoredArtifact;
   qa?: { technical: "PASS" | "FAIL"; errors: string[] };
   lengthControl?: { policy: ReelDurationPolicy; scriptWords: number; scriptAttempts: number; scenes: number };
@@ -124,8 +125,18 @@ export function assertWithinJobCap(job: RenderJob, projectedRemainingUsd: number
   }
 }
 
-export function jobDurationPolicy(job: Pick<RenderJob, "duration">): ReelDurationPolicy {
-  return job.duration ?? { ...DEFAULT_REEL_DURATION };
+export function jobDurationPolicy(job: Pick<RenderJob, "duration" | "cinematic">): ReelDurationPolicy {
+  return job.cinematic?.fixedDurationSeconds ? WAVESPEED_VOICE_POLICY : job.duration ?? { ...DEFAULT_REEL_DURATION };
+}
+
+export function narrationPauseMessage(seconds: number) {
+  return "Pausa senza parlato di " + seconds.toFixed(2) + " s. Il massimo è 1 secondo.";
+}
+
+export function reelOutputDurationOutOfRange(durationSeconds: number, policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">) {
+  // FFprobe rounds track durations to milliseconds. AAC can extend the MP4 container by a packet.
+  return durationSeconds < Math.max(REEL_DURATION_BOUNDS.min, policy.minSeconds) - 0.001
+    || durationSeconds > Math.min(REEL_DURATION_BOUNDS.max, policy.maxSeconds) + 0.001;
 }
 
 function nextStep(step: ReelStep): ReelStep {
@@ -201,14 +212,14 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
   return { artifacts: { ...job.artifacts, script: { ...script, direction: context.source.direction }, lengthControl }, cost };
 }
 
-async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelContext, capUsd: number) {
+export async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelContext, capUsd: number) {
   const script = job.artifacts.script;
   if (!script) throw new ReelPipelineError("REEL_SCRIPT_MISSING", false);
   const policy = jobDurationPolicy(job);
   const existing = job.artifacts.voice;
   if (existing?.blocked) throw new ReelPipelineError(existing.blocked.code, false, existing.blocked.message);
   if (existing) return { artifacts: job.artifacts, cost: 0 }; // resume: already paid and persisted
-  assertWithinJobCap(job, REEL_COST_RESERVE_USD.voice + visualCostReserve(job, script.scenes.length, policy), capUsd);
+  assertWithinJobCap(job, REEL_COST_RESERVE_USD.voice + (job.kind === "REEL_AVATAR" ? 0 : visualCostReserve(job, script.scenes.length, policy)), capUsd);
   const text = narrationText(script);
   const result = await deps.metered<ReelVoiceArtifact>({
     capability: "ai.voice.tts",
@@ -235,15 +246,23 @@ async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelContext, ca
           mimeType = "audio/mpeg";
           seconds = await probeAudioSeconds(fittedPath);
         }
+        const tailSeconds = fit.action === "BLOCK" ? REEL_TAIL_SECONDS : fixedDuration ? Math.max(0, fixedDuration - seconds) : fit.tailSeconds;
+        let pauseSeconds = 0;
+        if (fit.action !== "BLOCK" && spoken.value.matchedScript !== false) {
+          const measuredPath = "tempo" in fit ? join(dir, "voice.mp3") : rawPath;
+          const loudness = await measureLoudness(measuredPath, REEL_NARRATION_FILTER);
+          pauseSeconds = await longestNarrationPause(measuredPath, fixedDuration ?? seconds + tailSeconds, narrationMixFilter(loudness));
+        }
         const stored = await deps.store(job, mimeType === "audio/wav" ? "voice.wav" : "voice.mp3", audio, mimeType);
         const usage = spoken.usage.map((event) => ({ ...event, costUsd: event.costUsd ?? estimateTtsCostUsd(rawSeconds, text.length), metadata: { ...(event.metadata ?? {}), seconds: rawSeconds, ...(event.costUsd == null ? { cost_basis: TTS_COST_BASIS, rates_verified_at: TTS_RATES.verifiedAt } : {}) } }));
         const value: ReelVoiceArtifact = {
           ...stored, seconds, rawSeconds, model: spoken.value.model, voice: spoken.value.voice,
           tempo: "tempo" in fit ? fit.tempo : 1,
-          tailSeconds: fit.action === "BLOCK" ? REEL_TAIL_SECONDS : fixedDuration ? Math.max(0, fixedDuration - seconds) : fit.tailSeconds,
+          tailSeconds,
           ...(spoken.value.matchedScript === false
             ? { blocked: { code: "REEL_VOICE_SCRIPT_MISMATCH", message: "La narrazione non corrisponde al copione." } }
-            : fit.action === "BLOCK" ? { blocked: { code: fit.code, message: fit.message } } : {}),
+            : fit.action === "BLOCK" ? { blocked: { code: fit.code, message: fit.message } }
+              : pauseSeconds > REEL_MAX_VOICE_PAUSE_SECONDS ? { blocked: { code: "REEL_VOICE_PAUSE_TOO_LONG", message: narrationPauseMessage(pauseSeconds) } } : {}),
         };
         return { value, usage };
       } finally {
@@ -355,6 +374,14 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
     const durations = job.cinematic?.provider === "WAVESPEED"
       ? script.scenes.map((_, index) => total * (index === 0 ? 0.2 : 0.16))
       : sceneDurations(script, voice.seconds, tail);
+    const audioPath = join(dir, voice.contentType === "audio/wav" ? "voice.wav" : "voice.mp3");
+    writeFileSync(audioPath, await deps.fetchArtifact(voice.url));
+    const narrationLoudness = await measureLoudness(audioPath, REEL_NARRATION_FILTER);
+    const loudnorm = narrationMixFilter(narrationLoudness);
+    const pauseSeconds = await longestNarrationPause(audioPath, total, loudnorm);
+    if (pauseSeconds > REEL_MAX_VOICE_PAUSE_SECONDS) {
+      throw new ReelPipelineError("REEL_VOICE_PAUSE_TOO_LONG", false, narrationPauseMessage(pauseSeconds));
+    }
     const renderScenes: ReelSceneInput[] = [];
     for (const scene of scenes) {
       const path = join(dir, `scene-${scene.index}.${scene.kind === "VIDEO" ? "mp4" : "png"}`);
@@ -372,9 +399,6 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
         renderScenes.push({ imagePath: path, durationSeconds });
       }
     }
-    const audioPath = join(dir, voice.contentType === "audio/wav" ? "voice.wav" : "voice.mp3");
-    writeFileSync(audioPath, await deps.fetchArtifact(voice.url));
-    const narrationLoudness = await measureLoudness(audioPath);
     let sceneStart = 0;
     const cues = script.scenes.flatMap((scene, index) => {
       const start = sceneStart;
@@ -407,7 +431,7 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
       }
     }
     const outputPath = join(dir, "reel.mp4");
-    const rendered = await renderReel({ scenes: renderScenes, captions, motion, audioPath, outputPath, loudnorm: loudnormFilter(narrationLoudness) });
+    const rendered = await renderReel({ scenes: renderScenes, captions, motion, audioPath, outputPath, loudnorm });
     const probe = await probeReel(outputPath);
     const finalLoudness = await measureLoudness(outputPath);
     const first = renderScenes[0];
@@ -430,7 +454,7 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
       artifacts: {
         ...job.artifacts,
         video: {
-          ...video, probe, renderMs: rendered.durationMs,
+          ...video, probe, renderMs: rendered.durationMs, narrationPauseSeconds: pauseSeconds,
           loudness: { integratedLufs: finalLoudness.integratedLufs, truePeakDb: finalLoudness.truePeakDb, lra: finalLoudness.lra },
           narrationLoudness: { integratedLufs: narrationLoudness.integratedLufs, truePeakDb: narrationLoudness.truePeakDb },
         },
@@ -449,12 +473,14 @@ export function reelQaErrors(artifacts: ReelArtifacts, policy: ReelDurationPolic
   if (!video) return ["REEL_VIDEO_MISSING"];
   const expected = fixedDurationSeconds ?? (artifacts.voice ? artifacts.voice.seconds + (artifacts.voice.tailSeconds ?? REEL_TAIL_SECONDS) : undefined);
   const errors = [...reelTechnicalQa(video.probe, expected).errors];
-  if (video.probe.durationSeconds < policy.minSeconds - 0.25 || video.probe.durationSeconds > policy.maxSeconds + 0.25) errors.push("REEL_DURATION_OUT_OF_POLICY");
+  if (reelOutputDurationOutOfRange(video.probe.videoDurationSeconds ?? video.probe.durationSeconds, policy)) errors.push("REEL_DURATION_OUT_OF_POLICY");
   if (fixedDurationSeconds) {
     const videoDuration = video.probe.videoDurationSeconds ?? video.probe.durationSeconds;
     if ([videoDuration, video.probe.durationSeconds].some((duration) => Math.abs(duration - fixedDurationSeconds) > 0.5 / REEL_FPS))
       errors.push("REEL_DURATION_NOT_FIXED");
   }
+  if (video.narrationPauseSeconds === undefined) errors.push("REEL_VOICE_PAUSE_NOT_MEASURED");
+  else if (video.narrationPauseSeconds > REEL_MAX_VOICE_PAUSE_SECONDS) errors.push("REEL_VOICE_PAUSE_TOO_LONG");
   if (video.loudness) errors.push(...loudnessQa(video.loudness));
   else errors.push("REEL_LOUDNESS_NOT_MEASURED");
   return [...new Set(errors)];
@@ -475,9 +501,14 @@ export type AdvanceResult =
 export async function advanceRenderJob(job: RenderJob, deps: ReelDeps, options: { deadlineAt: number; reserveMs?: Partial<Record<ReelStep, number>>; maxCostUsd?: number }): Promise<AdvanceResult> {
   const capUsd = job.cinematic?.capUsd ?? options.maxCostUsd ?? DEFAULT_REEL_JOB_MAX_COST_USD;
   const reserve: Record<ReelStep, number> = { SCRIPT: 60_000, VOICE: 45_000, VISUALS: 90_000, AVATAR: 0, RENDER: 150_000, QA: 10_000, DONE: 0, ...(options.reserveMs ?? {}) };
+  if (job.kind === "REEL_FACELESS" && !job.dry_run && !job.cinematic)
+    throw new ReelPipelineError("REEL_CINEMATIC_MOTION_REQUIRED", false);
   if (job.step === "AVATAR") throw new ReelPipelineError("FACELESS_JOB_STEP_INVALID", false);
   if (job.cinematic && !deps.cinematic && ["SCRIPT", "VOICE", "VISUALS"].includes(job.step))
     throw new ReelPipelineError("REEL_CINEMATIC_NOT_CONFIGURED", false);
+  if (job.kind === "REEL_FACELESS" && !job.dry_run && job.artifacts.voice
+    && (job.artifacts.voice.model !== SARA_NARRATION_MODEL || job.artifacts.voice.voice !== SARA_NARRATION_VOICE))
+    throw new ReelPipelineError("REEL_SARA_REQUIRED", false);
   const context = await deps.loadContext(job);
   while (job.step !== "DONE") {
     if (deps.now() + reserve[job.step] > options.deadlineAt) return { state: "RUNNING", step: job.step, reason: "DEADLINE" };

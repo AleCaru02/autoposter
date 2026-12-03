@@ -71,6 +71,8 @@ return async function handler(req: VercelRequest, res: VercelResponse) {
     console.log("vercel.social.cron", {
       publishEnabled,
       analyticsEnabled,
+      analyticsReady: analytics.ready,
+      analyticsReason: "reason" in analytics ? analytics.reason : null,
       processed: publishing.checked,
       published: publishing.published,
       failed: publishing.failed,

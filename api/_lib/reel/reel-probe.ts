@@ -57,6 +57,13 @@ export const REEL_LOUDNESS_TARGET = Object.freeze({ integratedLufs: -14, truePea
 export const REEL_LOUDNESS_TOLERANCE_LU = 2;
 export const REEL_TRUE_PEAK_MAX_DB = -1;
 
+export const REEL_NARRATION_FILTER = [
+  "highpass=f=82",
+  "equalizer=f=425:t=q:w=1:g=-1.15",
+  "acompressor=threshold=0.13:ratio=1.8:attack=11:release=118",
+  "equalizer=f=2820:t=q:w=0.9:g=2.2",
+].join(",");
+
 export type LoudnessMeasure = { integratedLufs: number; truePeakDb: number; lra: number; threshold: number; offset: number };
 
 /** Parses the JSON block printed by loudnorm(print_format=json). */
@@ -74,9 +81,9 @@ export function parseLoudnormJson(stderr: string): LoudnessMeasure {
 }
 
 /** First loudnorm pass: measures integrated loudness, true peak and range of a file (no output). */
-export async function measureLoudness(path: string): Promise<LoudnessMeasure> {
+export async function measureLoudness(path: string, prefilter = ""): Promise<LoudnessMeasure> {
   const target = REEL_LOUDNESS_TARGET;
-  const result = await runMediaBinary("ffmpeg", ["-hide_banner", "-nostats", "-i", path, "-vn", "-af", `loudnorm=I=${target.integratedLufs}:TP=${target.truePeakDb}:LRA=${target.lra}:print_format=json`, "-f", "null", "-"], { timeoutMs: 90_000 });
+  const result = await runMediaBinary("ffmpeg", ["-hide_banner", "-nostats", "-i", path, "-vn", "-af", `${prefilter ? prefilter + "," : ""}loudnorm=I=${target.integratedLufs}:TP=${target.truePeakDb}:LRA=${target.lra}:print_format=json`, "-f", "null", "-"], { timeoutMs: 90_000 });
   if (result.code !== 0) throw new Error("REEL_LOUDNESS_MEASURE_FAILED");
   return parseLoudnormJson(result.stderrTail);
 }
@@ -88,6 +95,10 @@ export function loudnormFilter(measured: LoudnessMeasure) {
 }
 
 /** Audio QA on the rendered Reel: loudness near the social target and no clipping. */
+export function narrationMixFilter(measured: LoudnessMeasure) {
+  return REEL_NARRATION_FILTER + "," + loudnormFilter(measured);
+}
+
 export function loudnessQa(measured: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb">) {
   const errors: string[] = [];
   if (Math.abs(measured.integratedLufs - REEL_LOUDNESS_TARGET.integratedLufs) > REEL_LOUDNESS_TOLERANCE_LU) errors.push("REEL_LOUDNESS_OUT_OF_RANGE");
@@ -100,6 +111,17 @@ export async function probeAudioSeconds(path: string) {
   const seconds = Number(result.stdout.trim());
   if (result.code !== 0 || !Number.isFinite(seconds) || seconds <= 0) throw new Error("REEL_AUDIO_PROBE_FAILED");
   return Number(seconds.toFixed(3));
+}
+
+/** Checks the narration before effects are mixed, including leading and ending silence. */
+export async function longestNarrationPause(path: string, durationSeconds: number, loudnorm: string) {
+  const result = await runMediaBinary("ffmpeg", [
+    "-hide_banner", "-nostats", "-i", path, "-map", "0:a:0",
+    "-af", `${loudnorm},apad,atrim=0:${durationSeconds},silencedetect=n=-38dB:d=1`,
+    "-f", "null", "-",
+  ], { timeoutMs: 90_000 });
+  if (result.code !== 0) throw new Error("REEL_VOICE_PAUSE_CHECK_FAILED");
+  return Math.max(0, ...Array.from(result.stderrTail.matchAll(/silence_duration:\s*([\d.]+)/g), ([, seconds]) => Number(seconds)));
 }
 
 /**

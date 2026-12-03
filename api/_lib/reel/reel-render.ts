@@ -155,7 +155,7 @@ export function buildAvatarReelFfmpegArgs(input: AvatarReelRenderInput): string[
   const fps = input.fps ?? REEL_FPS;
   const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", input.videoPath];
   for (const caption of input.captions) args.push("-i", caption.pngPath);
-  const filters = [`[0:v]scale=${REEL_WIDTH}:${REEL_HEIGHT}:force_original_aspect_ratio=increase,crop=${REEL_WIDTH}:${REEL_HEIGHT},setsar=1,fps=${fps},format=yuv420p[base0]`];
+  const filters = [`[0:v]scale=${REEL_WIDTH}:${REEL_HEIGHT}:force_original_aspect_ratio=increase,crop=${REEL_WIDTH}:${REEL_HEIGHT},setsar=1,fps=${fps},tpad=stop_mode=clone:stop_duration=1,format=yuv420p[base0]`];
   let last = "base0";
   input.captions.forEach((caption, index) => {
     const next = `cap${index}`;

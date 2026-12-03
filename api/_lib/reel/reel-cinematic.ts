@@ -4,7 +4,7 @@ import { wavespeedVisualCapUsd, WAVESPEED_SHOT_COUNT } from "./wavespeed-video.j
 
 export const CINEMATIC_MODEL = "kling-video/v4.0/text-to-video";
 export const WAVESPEED_REEL_SECONDS = 30;
-export const WAVESPEED_VOICE_POLICY = { minSeconds: 25, maxSeconds: WAVESPEED_REEL_SECONDS, source: "CONTENT" } as const;
+export const WAVESPEED_VOICE_POLICY = { minSeconds: WAVESPEED_REEL_SECONDS, maxSeconds: WAVESPEED_REEL_SECONDS, source: "CONTENT" } as const;
 const EDITORIAL_RESERVE_USD = 0.21; // One script rewrite and narration.
 export type CinematicQuote = { rateUsd: number; capUsd: number; provider?: "WAVESPEED"; fixedDurationSeconds?: typeof WAVESPEED_REEL_SECONDS };
 
@@ -46,7 +46,7 @@ export function authorizeCinematicQuote(config: ReturnType<typeof cinematicConfi
   if (!config) throw new Error("REEL_CINEMATIC_NOT_CONFIGURED");
   const policy = normalizeDurationPolicy(duration, "CONTENT");
   const provider = "provider" in config ? config.provider : undefined;
-  if (!policy || (provider === "WAVESPEED" ? policy.maxSeconds !== WAVESPEED_REEL_SECONDS : policy.maxSeconds > 60)) throw new Error("REEL_DURATION_INVALID");
+  if (!policy || (provider === "WAVESPEED" ? policy.minSeconds !== WAVESPEED_REEL_SECONDS || policy.maxSeconds !== WAVESPEED_REEL_SECONDS : policy.maxSeconds > 60)) throw new Error("REEL_DURATION_INVALID");
   const capUsd = cinematicMaxUsd(policy, config.rateUsd, provider);
   if (capUsd > config.maxUsd + 1e-9 || typeof approvedCap !== "number" || approvedCap < capUsd || approvedCap > config.maxUsd + 1e-9)
     throw new Error("REEL_CINEMATIC_BUDGET_NOT_APPROVED");

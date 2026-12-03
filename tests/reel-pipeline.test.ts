@@ -8,7 +8,7 @@ import { authorizeCinematicQuote, cinematicClipSeconds, cinematicConfig, cinemat
 import { pollWavespeedShot, submitWavespeedShot, wavespeedVisualCapUsd } from "../api/_lib/reel/wavespeed-video.js";
 
 const budgetConfig = cinematicConfig({ REEL_CINEMATIC_PROVIDER: "WAVESPEED", WAVESPEED_API_KEY: "test-key" });
-assert.deepEqual(authorizeCinematicQuote(budgetConfig, { minSeconds: 25, maxSeconds: 30 }, 0.62), { provider: "WAVESPEED", capUsd: 0.62, rateUsd: 0.02, fixedDurationSeconds: 30 });
+assert.deepEqual(authorizeCinematicQuote(budgetConfig, { minSeconds: 30, maxSeconds: 30 }, 0.62), { provider: "WAVESPEED", capUsd: 0.62, rateUsd: 0.02, fixedDurationSeconds: 30 });
 assert.throws(() => authorizeCinematicQuote(budgetConfig, { minSeconds: 15, maxSeconds: 25 }, 0.62), /REEL_DURATION_INVALID/);
 assert.throws(() => authorizeCinematicQuote(budgetConfig, { minSeconds: 15, maxSeconds: 40 }, 0.62), /REEL_DURATION_INVALID/);
 assert.equal(cinematicConfig({ REEL_CINEMATIC_PROVIDER: "WAVESPEED" }), null);
@@ -62,9 +62,9 @@ const script: ReelScript = {
   title: "Affitti brevi a Milano",
   hook: "Affitti brevi a Milano: da dove partire?",
   scenes: [
-    { voiceover: "Affitti brevi a Milano: da dove partire? Non basta pubblicare un annuncio.", visualBrief: "Soggiorno luminoso di un appartamento milanese pronto per gli ospiti, luce naturale" },
-    { voiceover: "Servono prezzi aggiornati ogni giorno, check-in senza attese e pulizie coordinate.", visualBrief: "Tavolo con calendario delle prenotazioni e chiavi, atmosfera ordinata e professionale" },
-    { voiceover: "Poi c'è la burocrazia: deve essere sempre in regola, senza sorprese.", visualBrief: "Scrivania pulita con documenti ordinati e laptop chiuso, luce calda del pomeriggio" },
+    { voiceover: "Affitti brevi a Milano: da dove partire? Non basta pubblicare un annuncio. Prima, pensa a come vuoi accogliere le persone che arrivano.", visualBrief: "Soggiorno luminoso di un appartamento milanese pronto per gli ospiti, luce naturale" },
+    { voiceover: "Servono prezzi aggiornati ogni giorno, check-in senza attese e pulizie coordinate. Sono tre cose da preparare prima di accogliere gli ospiti.", visualBrief: "Tavolo con calendario delle prenotazioni e chiavi, atmosfera ordinata e professionale" },
+    { voiceover: "Poi c'è la burocrazia: deve essere sempre in regola, senza sorprese. Metti i documenti in ordine e tienili a portata di mano.", visualBrief: "Scrivania pulita con documenti ordinati e laptop chiuso, luce calda del pomeriggio" },
     { voiceover: "Ti seguiamo su Airbnb e Booking. Richiedi una valutazione gratuita.", visualBrief: "Ingresso accogliente di un appartamento con valigia pronta, invito a entrare" },
   ],
   cta: "Richiedi una valutazione gratuita",
@@ -74,7 +74,7 @@ const script: ReelScript = {
 };
 
 // --- Deterministic guards ---
-assert.deepEqual(validateReelScript(script, source), [], "lo script fedele alla fonte è valido");
+assert.deepEqual(validateReelScript(script, source, { minSeconds: 30, maxSeconds: 35 }), [], "lo script fedele alla fonte è valido nel profilo breve");
 assert.deepEqual(unsupportedScriptClaims({ ...script, caption: "Abbiamo aumentato i ricavi del 35% per 120 proprietari." }, source).sort(), ["NUMBER_NOT_IN_SOURCE:120", "NUMBER_NOT_IN_SOURCE:35"]);
 assert.ok(unsupportedScriptClaims({ ...script, cta: "Leggi le recensioni dei nostri ospiti" }, source).some((issue) => issue.startsWith("SOCIAL_PROOF_NOT_IN_SOURCE")), "recensioni non presenti nella fonte vengono bloccate");
 const durations = sceneDurations(script, 12);
@@ -93,7 +93,7 @@ try {
   const scenePath = join(dir, "scene.png");
   assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1440x2560:rate=1", "-frames:v", "1", scenePath], { timeoutMs: 30_000 })).code, 0);
   const voicePath = join(dir, "voice.mp3");
-  assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=12", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "64k", voicePath], { timeoutMs: 30_000 })).code, 0);
+  assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=30", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "64k", voicePath], { timeoutMs: 30_000 })).code, 0);
   const scenePng = new Uint8Array(readFileSync(scenePath));
   const voiceMp3 = new Uint8Array(readFileSync(voicePath));
 
@@ -117,7 +117,10 @@ try {
     saveStep: async (_job, patch) => { calls.saves += 1; persisted.step = patch.step; persisted.steps = patch.stepsCompleted; persisted.cost += patch.costDeltaUsd; },
     finalize: async (job, _context, artifacts) => { calls.finalize += 1; assert.equal(artifacts.qa?.technical, "PASS"); return { outputVariantId: "variant-1", videoAssetId: "asset-1" }; },
   };
-  const job: RenderJob = { id: "11111111-1111-4111-8111-111111111111", profile_id: "22222222-2222-4222-8222-222222222222", source_variant_id: "33333333-3333-4333-8333-333333333333", step: "SCRIPT", steps_completed: 0, steps_total: 5, attempt_count: 1, max_attempts: 3, claim_token: "44444444-4444-4444-8444-444444444444", artifacts: {}, cost_usd: 0, dry_run: false, duration: { minSeconds: 10, maxSeconds: 30, source: "CONTENT" } };
+  const job: RenderJob = { id: "11111111-1111-4111-8111-111111111111", profile_id: "22222222-2222-4222-8222-222222222222", source_variant_id: "33333333-3333-4333-8333-333333333333", step: "SCRIPT", steps_completed: 0, steps_total: 5, attempt_count: 1, max_attempts: 3, claim_token: "44444444-4444-4444-8444-444444444444", artifacts: {}, cost_usd: 0, dry_run: false, duration: { minSeconds: 30, maxSeconds: 35, source: "CONTENT" } };
+
+  await assert.rejects(advanceRenderJob({ ...job, kind: "REEL_FACELESS" }, deps, { deadlineAt: Infinity }), /REEL_CINEMATIC_MOTION_REQUIRED/);
+  assert.deepEqual([calls.script, calls.tts, calls.scenes.length], [0, 0, 0]);
 
   // First invocation: deadline hits during VISUALS (each scene costs 20s of fake clock).
   const first = await advanceRenderJob(job, deps, { deadlineAt: 150_000 });
@@ -141,8 +144,8 @@ try {
   assert.equal(job.steps_completed, 5);
   assert.equal(job.step, "DONE");
   assert.ok(job.artifacts.video && job.artifacts.video.probe.width === 1080 && job.artifacts.video.probe.height === 1920);
-  assert.ok(Math.abs(job.artifacts.video.probe.durationSeconds - 12.6) < 0.6, `durata ${job.artifacts.video.probe.durationSeconds}`);
-  assert.ok(job.artifacts.voice && job.artifacts.voice.seconds > 11.5);
+  assert.ok(Math.abs(job.artifacts.video.probe.durationSeconds - 30.6) < 0.6, `durata ${job.artifacts.video.probe.durationSeconds}`);
+  assert.ok(job.artifacts.voice && job.artifacts.voice.seconds > 29.5);
   assert.ok(job.cost_usd > 1.2 && job.cost_usd < 1.4, `costo tracciato ${job.cost_usd}`);
 
   // Hard per-job cap: with a 1 $ cap the job stops before any paid call (worst case 1,63 $).
@@ -170,7 +173,7 @@ try {
   const frozenPath = join(dir, "frozen.mp4");
   for (const [pattern, target] of [["testsrc2", clipPath], ["color=c=red", frozenPath]]) {
     const filter = pattern === "testsrc2" ? "testsrc2=size=540x960:rate=30" : "color=c=red:size=540x960:rate=30";
-    assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", filter, "-t", pattern === "testsrc2" ? "8" : "5", "-c:v", "libx264", "-preset", "ultrafast", target], { timeoutMs: 30_000 })).code, 0);
+    assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", filter, "-t", pattern === "testsrc2" ? "13" : "5", "-c:v", "libx264", "-preset", "ultrafast", target], { timeoutMs: 30_000 })).code, 0);
   }
   await assert.rejects(assertCinematicMotion(frozenPath, 4), /REEL_CINEMATIC_MOTION_MISSING/);
   const storyboard = structuredClone(script);
@@ -220,12 +223,12 @@ try {
     { voiceover: "Poi puoi chiedere una valutazione gratuita.", visualBrief: "Carrellata verso la porta aperta e una valigia che entra nel corridoio." },
   ] };
   const budgetJob: RenderJob = { ...movingJob, id: "99999999-9999-4999-8999-999999999999", cost_usd: 0.08,
-    duration: { minSeconds: 25, maxSeconds: 30, source: "CONTENT" },
+    duration: { minSeconds: 30, maxSeconds: 30, source: "CONTENT" },
     cinematic: { provider: "WAVESPEED", capUsd: 0.62, rateUsd: 0.02, fixedDurationSeconds: 30 }, artifacts: { script: budgetScript } };
   budgetJob.step = "VOICE";
   budgetJob.steps_completed = 1;
   const longVoicePath = join(dir, "narration-30.mp3");
-  assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=25.8", longVoicePath], { timeoutMs: 30_000 })).code, 0);
+  assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=28.1", longVoicePath], { timeoutMs: 30_000 })).code, 0);
   const budgetDeps: ReelDeps = { ...cinematicDeps, synthesize: async () => ({ value: { audio: readFileSync(longVoicePath), model: "fixture", voice: "fixture" }, usage: [] }) };
   submitted.length = 0;
   assert.equal((await advanceRenderJob(budgetJob, budgetDeps, { deadlineAt: Infinity })).state, "READY_FOR_REVIEW");

@@ -30,13 +30,13 @@ type SourceVariant = { id: string; provider: string; format: string; hook: strin
 type Engine = { ready: boolean; missing: string[]; dryRunAvailable?: boolean; cinematicQuotes?: Record<string, number>; cinematicProvider?: "WAVESPEED" };
 type ReelMode = "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
 
-/** Duration presets for a single Reel; "" keeps the profile default (20-40 s if not set). */
+/** Duration presets for a single Reel; "" keeps the profile default (30–60 s if not set). */
 const DURATION_PRESETS: Record<string, { label: string; minSeconds?: number; maxSeconds?: number }> = {
-  "": { label: "Durata predefinita del profilo (20–40 s)" },
-  "15-30": { label: "Breve · 15–30 s", minSeconds: 15, maxSeconds: 30 },
-  "25-30": { label: "30 secondi", minSeconds: 25, maxSeconds: 30 },
-  "20-40": { label: "Standard · 20–40 s", minSeconds: 20, maxSeconds: 40 },
-  "30-60": { label: "Approfondito · 30–60 s", minSeconds: 30, maxSeconds: 60 },
+  "": { label: "Durata predefinita del profilo" },
+  "30-40": { label: "Breve · 30–40 s", minSeconds: 30, maxSeconds: 40 },
+  "30-30": { label: "30 secondi", minSeconds: 30, maxSeconds: 30 },
+  "40-50": { label: "40–50 s", minSeconds: 40, maxSeconds: 50 },
+  "30-60": { label: "Standard · 30–60 s", minSeconds: 30, maxSeconds: 60 },
 };
 
 const STEP_LABEL: Record<string, string> = { SCRIPT: "Sceneggiatura", VISUALS: "Materiale visivo", VOICE: "Voce", AVATAR: "Avatar parlante", RENDER: "Montaggio video", QA: "Controllo qualità", DONE: "Completato" };
@@ -45,6 +45,7 @@ const MISSING_LABEL: Record<string, string> = {
   REEL_ENGINE_ENABLED: "attivazione del motore Reel (REEL_ENGINE_ENABLED)",
   DATABASE_URL: "database",
   OPENAI_API_KEY: "chiave OpenAI",
+  FAL_KEY: "voce italiana Sara",
   BLOB_READ_WRITE_TOKEN: "archivio video (Vercel Blob)",
 };
 
@@ -52,6 +53,9 @@ function errorMessage(code: string | null) {
   if (!code) return "Errore non specificato.";
   if (code === "REEL_CINEMATIC_SOURCE_BUSY") return "Questo contenuto ha già un Reel di un altro tipo in lavorazione.";
   if (code === "REEL_CINEMATIC_BUDGET_NOT_APPROVED" || code === "REEL_CINEMATIC_QUOTE_CHANGED") return "L'importo del Reel è cambiato. Aggiorna la pagina per vedere il nuovo tetto.";
+  if (code === "REEL_CINEMATIC_MOTION_REQUIRED") return "Per un Reel servono scene video animate. Scegli la modalità cinematografica.";
+  if (code === "REEL_VOICE_PAUSE_TOO_LONG") return "Il parlato contiene una pausa oltre un secondo. Il Reel è stato fermato.";
+  if (code.startsWith("REEL_SARA_")) return "La voce italiana Sara non è disponibile. Il Reel è stato fermato.";
   if (code === "REEL_CINEMATIC_MONTHLY_LIMIT") return "Hai raggiunto il limite mensile di 30 Reel in questa modalità.";
   if (code === "REEL_CINEMATIC_NOT_CONFIGURED" || code === "REEL_CINEMATIC_CAPABILITY_UNAVAILABLE") return "La generazione con clip video non è disponibile per questa attività.";
   if (code === "REEL_CINEMATIC_CLIP_INVALID" || code === "REEL_CINEMATIC_MOTION_MISSING") return "Una clip non ha superato i controlli di formato, durata o movimento.";
@@ -123,9 +127,9 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
 
   const quotes = engine?.cinematicQuotes;
   const defaultCinematicDuration = Object.keys(quotes ?? {})[0];
-  const reelKind = selectedMode ?? (defaultCinematicDuration ? "CINEMATIC" : "REEL_FACELESS");
+  const reelKind = selectedMode ?? "CINEMATIC";
   const cinematic = reelKind === "CINEMATIC";
-  const effectiveDuration = cinematic ? (quotes?.[durationKey] ? durationKey : defaultCinematicDuration ?? "") : durationKey === "25-30" ? "" : durationKey;
+  const effectiveDuration = cinematic ? (quotes?.[durationKey] ? durationKey : defaultCinematicDuration ?? "") : durationKey === "30-30" ? "" : durationKey;
   const approvedMaxCostUsd = cinematic ? quotes?.[effectiveDuration] : undefined;
   const costLabel = approvedMaxCostUsd?.toLocaleString("it-IT", { style: "currency", currency: "USD" });
 
@@ -159,7 +163,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       <div>
         <p className="eyebrow">Reel · video 9:16</p>
         <h2 id="reel-studio-title">Trasforma un contenuto in Reel</h2>
-        <p>Crea un Reel con voce italiana generata dall’AI, sottotitoli e montaggio. Il video finito va in Revisioni.</p>
+        <p>Crea un Reel con la voce italiana Sara, scene animate e sottotitoli. Il video finito va in Revisioni.</p>
       </div>
     </header>
 
@@ -178,20 +182,19 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       <label>Tipo
         <select value={reelKind} onChange={(event) => setSelectedMode(event.target.value as ReelMode)} disabled={!engine?.ready || busy}>
           <option value="CINEMATIC" disabled={!defaultCinematicDuration}>{engine?.cinematicProvider === "WAVESPEED" ? "Cinematografico AI · 30 s" : "Cinematografico · clip video"}{defaultCinematicDuration ? "" : " (da attivare)"}</option>
-          <option value="REEL_FACELESS">Fotografico · immagini e voce</option>
+          {engine?.dryRunAvailable && <option value="REEL_FACELESS">Prova tecnica a costo zero</option>}
           <option value="REEL_AVATAR" disabled={!avatarReady || !engine?.dryRunAvailable}>Con il mio avatar · anteprima simulata{avatarReady ? "" : " (configura l'avatar)"}</option>
         </select>
       </label>
       <label>Durata
         <select value={effectiveDuration} onChange={(event) => setDurationKey(event.target.value)} disabled={!engine?.ready || busy || (cinematic && !defaultCinematicDuration)}>
-          {Object.entries(DURATION_PRESETS).filter(([key]) => cinematic ? quotes?.[key] : key !== "25-30").map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
+          {Object.entries(DURATION_PRESETS).filter(([key]) => cinematic ? quotes?.[key] : key !== "30-30").map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
         </select>
       </label>
-      <button className="primary-button" type="button" onClick={() => void createReel()} disabled={!engine?.ready || !sourceId || busy || (cinematic && !approvedMaxCostUsd)}>
-        {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} {cinematic ? `Genera Reel · max ${costLabel ?? "—"}` : reelKind === "REEL_AVATAR" ? "Crea anteprima avatar" : "Crea Reel"}
+      <button className="primary-button" type="button" onClick={() => void createReel(reelKind === "REEL_FACELESS")} disabled={!engine?.ready || !sourceId || busy || (cinematic && !approvedMaxCostUsd)}>
+        {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} {cinematic ? `Genera Reel · max ${costLabel ?? "—"}` : reelKind === "REEL_AVATAR" ? "Crea anteprima avatar" : "Avvia prova a secco"}
       </button>
     </div>
-    {engine?.dryRunAvailable && reelKind === "REEL_FACELESS" && <button className="secondary-button reel-dry-run" type="button" onClick={() => void createReel(true)} disabled={!sourceId || busy}>Prova a secco senza AI (solo ambiente di test, costo 0)</button>}
     {cinematic && <p className="field-help">Il tetto include riprese, voce e sceneggiatura nel budget AI dell'attività.</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
 
