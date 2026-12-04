@@ -49,6 +49,7 @@ export type ReelArtifacts = {
   clipRequests?: Array<{ index: number; requestId: string; expiresAt: number }>;
   voice?: ReelVoiceArtifact;
   voiceRecovery?: true;
+  voiceTimingRetry?: true;
   video?: StoredArtifact & { probe: ReelProbe; renderMs: number; loudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb" | "lra">; narrationLoudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb">; narrationPauseSeconds?: number };
   cover?: StoredArtifact;
   qa?: { technical: "PASS" | "FAIL"; errors: string[] };
@@ -228,12 +229,12 @@ export async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelCont
   const text = narrationText(script);
   const result = await deps.metered<ReelVoiceArtifact>({
     capability: "ai.voice.tts",
-    idempotencyKey: `reel-tts:v1:${job.id}${job.artifacts.voiceRecovery ? ":recovery" : ""}`,
+    idempotencyKey: `reel-tts:v1:${job.id}${job.artifacts.voiceTimingRetry ? ":timing" : job.artifacts.voiceRecovery ? ":recovery" : ""}`,
     estimatedUsd: REEL_COST_RESERVE_USD.voice,
     // Audio is measured, fitted to the policy and stored inside the metered call: a resume after
     // commit reuses the stored file and the stored decision.
     run: async () => {
-      const spoken = await deps.synthesize(text, context.source.tone, policy, job.artifacts.voiceRecovery);
+      const spoken = await deps.synthesize(text, context.source.tone, policy, job.artifacts.voiceTimingRetry || job.artifacts.voiceRecovery);
       const dir = mkdtempSync(join(tmpdir(), "reel-voice-"));
       try {
         const rawPath = join(dir, spoken.value.mimeType === "audio/wav" ? "voice-raw.wav" : "voice-raw.mp3");

@@ -250,14 +250,15 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
         return storeReelArtifact({ profileId: job.profile_id, jobId: job.id, name: `scene-${index}.mp4`, body: bytes, contentType: "video/mp4", token: env.BLOB_READ_WRITE_TOKEN });
       },
     } : undefined,
-    async synthesize(text, tone, _policy, recoverVoice) {
+    async synthesize(text, tone, policy, recoverVoice) {
       try {
         if (!recoverVoice && env.FAL_KEY?.trim()) return await synthesizeSaraNarration(env.FAL_KEY, text);
       } catch (error) {
         const code = error instanceof Error && /^REEL_SARA_[A-Z0-9_]+$/.test(error.message) ? error.message : "REEL_SARA_REQUEST_FAILED";
         if (!/^REEL_SARA_HTTP_(401|403|404)$/.test(code)) throw new ReelPipelineError(code, false);
       }
-      const spoken = await synthesizeRealtimeNarration({ apiKey, text, tone });
+      const targetSeconds = policy.minSeconds === policy.maxSeconds ? policy.maxSeconds - 2 : undefined;
+      const spoken = await synthesizeRealtimeNarration({ apiKey, text, tone, targetSeconds });
       return {
         value: { audio: spoken.audio, model: spoken.model, voice: spoken.voice, mimeType: "audio/wav", matchedScript: spoken.matchedScript },
         usage: [{ operation: "REEL_TTS", model: spoken.model, inputTokens: spoken.usage.inputTokens, outputTokens: spoken.usage.outputTokens,
