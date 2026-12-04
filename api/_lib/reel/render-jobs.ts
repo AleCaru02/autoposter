@@ -157,6 +157,25 @@ export async function requeueDeniedReelVoice(sql: Sql, profileId: string, jobId:
   return rows[0];
 }
 
+export async function requeueThrottledReelClips(sql: Sql, profileId: string, jobId: string) {
+  const rows = await sql`
+    update public.render_jobs job
+    set state='QUEUED', next_attempt_at=clock_timestamp(), claim_token=null, lease_expires_at=null,
+        max_attempts=least(max_attempts + 1, 10), last_error_code=null, last_error_message=null, updated_at=clock_timestamp(),
+        artifacts=artifacts || jsonb_build_object('clipThrottleRetryIndex', jsonb_array_length(coalesce(artifacts->'clipRequests','[]'::jsonb)))
+    where job.id=${jobId}::uuid and job.profile_id=${profileId}::uuid and job.state='FAILED' and job.step='VISUALS'
+      and job.last_error_code='REEL_WAVESPEED_HTTP_429' and job.max_attempts < 10
+      and job.input->'cinematic'->>'provider'='WAVESPEED' and not (job.artifacts ? 'clipThrottleRetryIndex')
+      and jsonb_array_length(coalesce(job.artifacts->'clipRequests','[]'::jsonb)) < 6
+      and exists (select 1 from public.capability_usage_events e
+        where e.profile_id=job.profile_id and e.reference_id=job.id::text and e.state='RELEASED'
+          and e.capability_key='video.reel.clip.generate'
+          and e.idempotency_key='reel-wavespeed:v1:' || job.id::text || ':' || jsonb_array_length(coalesce(job.artifacts->'clipRequests','[]'::jsonb))::text
+          and e.metadata->>'release_reason'='REEL_WAVESPEED_HTTP_429')
+    returning id::text` as unknown as Array<{ id: string }>;
+  return rows[0];
+}
+
 export function classifyRenderError(code: string) {
   if (/^(AI_BUDGET_|PROVIDER_COST_BUDGET|CAPABILITY_|AUTOPILOT_IMAGE_BUDGET|MODEL_ROUTER_BLOCKED_BUDGET)/.test(code)) return { state: "BLOCKED" as const, retryable: false };
   if (/^OPENAI_[A-Z_]+_HTTP_(400|401|403|404)$/.test(code)) return { state: "FAILED" as const, retryable: false };
@@ -240,6 +259,7 @@ export async function listRenderJobs(sql: Sql, profileId: string) {
            job.last_error_code, job.last_error_message, job.cost_usd::float8 as cost_usd, job.created_at, job.updated_at, job.completed_at,
            job.source_variant_id::text, job.output_variant_id::text, coalesce((job.input->>'dryRun')::boolean,false) as dry_run, job.kind, (job.input ? 'cinematic') as cinematic,
            (job.artifacts ? 'voiceTimingRetry' or job.attempt_count >= job.max_attempts) as voice_timing_retry_exhausted,
+           (job.artifacts ? 'clipThrottleRetryIndex') as clip_retry_exhausted,
            asset.storage_url as video_url, cover.storage_url as cover_url,
            job.artifacts->'script'->>'title' as title, job.artifacts->'script'->>'hook' as hook,
            (job.artifacts->'video'->'probe'->>'durationSeconds')::float8 as duration_seconds,

@@ -6,6 +6,7 @@ import { runMediaBinary } from "../api/_lib/reel/media-binaries.js";
 import { advanceRenderJob, assertCinematicMotion, ReelPipelineError, sceneDurations, type ReelDeps, type RenderJob, type StoredArtifact } from "../api/_lib/reel/reel-pipeline.js";
 import { authorizeCinematicQuote, cinematicClipSeconds, cinematicConfig, cinematicMaxUsd } from "../api/_lib/reel/reel-cinematic.js";
 import { pollWavespeedShot, submitWavespeedShot, wavespeedVisualCapUsd } from "../api/_lib/reel/wavespeed-video.js";
+import { REALTIME_NARRATION_MODEL } from "../api/_lib/reel/openai-realtime-voice.js";
 
 const budgetConfig = cinematicConfig({ REEL_CINEMATIC_PROVIDER: "WAVESPEED", WAVESPEED_API_KEY: "test-key" });
 assert.deepEqual(authorizeCinematicQuote(budgetConfig, { minSeconds: 30, maxSeconds: 30 }, 0.62), { provider: "WAVESPEED", capUsd: 0.62, rateUsd: 0.02, fixedDurationSeconds: 30 });
@@ -231,12 +232,18 @@ try {
     duration: { minSeconds: 30, maxSeconds: 30, source: "CONTENT" },
     cinematic: { provider: "WAVESPEED", capUsd: 0.62, rateUsd: 0.02, fixedDurationSeconds: 30 }, artifacts: { script: budgetScript } };
   budgetJob.step = "VOICE";
+  budgetJob.kind = "REEL_FACELESS";
+  budgetJob.dry_run = false;
   budgetJob.steps_completed = 1;
   const longVoicePath = join(dir, "narration-30.mp3");
   assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=28.1", longVoicePath], { timeoutMs: 30_000 })).code, 0);
-  const budgetDeps: ReelDeps = { ...cinematicDeps, synthesize: async () => ({ value: { audio: readFileSync(longVoicePath), model: "fixture", voice: "fixture" }, usage: [] }) };
+  const budgetDeps: ReelDeps = { ...cinematicDeps, synthesize: async () => ({ value: { audio: readFileSync(longVoicePath), model: REALTIME_NARRATION_MODEL, voice: "marin" }, usage: [] }) };
   submitted.length = 0;
-  assert.equal((await advanceRenderJob(budgetJob, budgetDeps, { deadlineAt: Infinity })).state, "READY_FOR_REVIEW");
+  for (let shot = 1; shot <= 6; shot += 1) {
+    const result = await advanceRenderJob(budgetJob, budgetDeps, { deadlineAt: Infinity });
+    assert.equal(submitted.length, shot, "WaveSpeed submits at most one new clip per pass");
+    assert.equal(result.state, shot === 6 ? "READY_FOR_REVIEW" : "RUNNING");
+  }
   assert.deepEqual(submitted, [8, 5, 5, 5, 5, 5]);
   assert.ok(Math.abs(budgetJob.cost_usd - 0.49) < 1e-8, "one opening shot and five regular WaveSpeed shots are costed separately");
   assert.equal(budgetJob.artifacts.scenes?.filter((scene) => scene.kind === "VIDEO").length, 6);
