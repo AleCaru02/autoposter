@@ -38,10 +38,12 @@ assert.match(brandCss, /\.specific-goals-list/, "detected goals need dedicated l
 assert.match(brandCss, /\.brand-edit-grid/, "brand editor groups must keep a responsive grid");
 assert.match(page, /Non inserire password, chiavi API o dati sensibili\./, "sensitive-data guidance must stay visible");
 assert.match(page, /Salvataggio automatico/, "the real autosave behavior must be visible");
-assert.match(page, /draft\.userContext\.length\}\/5000/, "the real database-backed character limit must be visible");
+assert.match(page, /briefLength\}\/5000/, "the limit must include the context and post rules together");
 assert.match(brandCss, /\.brand-context-field textarea[\s\S]*min-height:168px/, "the additional context textarea must be full-size and usable");
 assert.match(brandCss, /@media\(max-width:760px\)[\s\S]*\.brand-context-field textarea/, "the context textarea must remain responsive on mobile");
-assert.match(page, /user_context:\s*draft\.userContext\.trim\(\)/, "user context must persist in the selected brand profile");
+assert.match(page, /composeEditorialBrief\(draft\.userContext, draft\.editorialRules\)/, "the context and post rules are saved as one brief");
+assert.match(page, /user_context:\s*userContext \|\| null/, "the composed brief must be persisted");
+assert.match(page, /const profileId = draft\.profileId/, "a pending save must use the profile the draft belongs to");
 assert.match(page, /maxLength=\{5000\}/, "user context must have a bounded payload");
 assert.match(migration, /ADD COLUMN IF NOT EXISTS user_context text/);
 assert.match(migration, /char_length\(user_context\) <= 5000/);

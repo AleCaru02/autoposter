@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { composeEditorialBrief, editorialPreferences, splitEditorialBrief } from "../api/_lib/editorial-preferences.js";
+
+const personalBrief = "Racconto i miei progetti digitali.\n\nCOSA NON VA SU LINKEDIN\nNon usare i dettagli del lavoro attuale.";
+const personalRules = splitEditorialBrief(personalBrief);
+const personal = composeEditorialBrief(personalRules.general, { ...personalRules.rules, postVoice: "Prima persona e prove concrete.", instagramTopics: "Dietro le quinte." });
+const business = composeEditorialBrief("Servizio di assistenza.", { postVoice: "Voce del team.", googleBusinessTopics: "Orari della sede." });
+assert.equal(editorialPreferences(personal)?.linkedInExclusionsAndOtherChannels, "Non usare i dettagli del lavoro attuale.");
+assert.equal(editorialPreferences(personal)?.instagramTopics, "Dietro le quinte.");
+assert.equal(splitEditorialBrief(personal).general, "Racconto i miei progetti digitali.");
+assert.equal(editorialPreferences(business)?.postVoice, "Voce del team.");
+assert.equal(editorialPreferences(business)?.instagramTopics, undefined);
 
 const migration = readFileSync("db/migrations/20260928_personal_brand_first_class.sql", "utf8");
 const provisioning = readFileSync("api/_lib/onboarding-provisioning.ts", "utf8");

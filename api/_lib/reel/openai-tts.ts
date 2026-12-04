@@ -6,6 +6,11 @@ import { openAiErrorDetail } from "./openai-access.js";
 export const REEL_TTS_MODEL = process.env.OPENAI_TTS_MODEL?.trim() || "gpt-4o-mini-tts-2025-12-15";
 export const REEL_TTS_VOICE = process.env.OPENAI_TTS_VOICE?.trim() || "marin";
 
+export function narrationWords(text: string) {
+  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/['’]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
 export function narrationDirection(tone?: string | null) {
   return [
     "Leggi il testo esattamente, in italiano parlato. Immagina di spiegare una cosa utile a una sola persona, vicino al microfono.",

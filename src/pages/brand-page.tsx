@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, RefreshCw } from "lucide-react";
 import { neonClient } from "../lib/neon-client";
 import { authenticatedApiToken } from "../lib/auth-token";
@@ -7,6 +7,7 @@ import { useAutoSaveDraft } from "../lib/use-autosave-draft";
 import { useProfiles } from "../features/profiles/profile-context";
 import { PersonalBrandSourcesPanel } from "../components/personal-brand-sources-panel";
 import { PersonalBrandVisualIdentityPanel } from "../components/personal-brand-visual-identity-panel";
+import { composeEditorialBrief, splitEditorialBrief, type EditorialRules } from "../../api/_lib/editorial-preferences";
 
 type BrandRow = {
   profile_id: string;
@@ -24,6 +25,7 @@ type BrandRow = {
   user_context: string | null;
 };
 type BrandDraft = {
+  profileId: string;
   name: string;
   description: string;
   businessModel: string;
@@ -47,7 +49,23 @@ type BrandDraft = {
   brandKitApproved: boolean;
   visualSummary: string;
   userContext: string;
+  editorialRules: EditorialRules;
 };
+
+const editorialFields: Array<{ key: keyof EditorialRules; label: string; placeholder: string }> = [
+  { key: "postVoice", label: "Punto di vista e tono", placeholder: "Es. racconto in prima persona le decisioni e le prove che ho fatto" },
+  { key: "contentPillars", label: "Temi ricorrenti", placeholder: "Es. sviluppo di un progetto, scelte di design, errori corretti" },
+  { key: "excludedTopics", label: "Da tenere fuori da tutti i post", placeholder: "Es. lavoro attuale, dettagli personali, nomi dei clienti" },
+  { key: "voiceAndPrivacy", label: "Stile e riservatezza", placeholder: "Es. frasi semplici, casi verificabili, esempi senza nomi" },
+];
+
+const editorialChannels: typeof editorialFields = [
+  { key: "linkedInTopics", label: "LinkedIn", placeholder: "Es. racconti professionali e decisioni dietro un progetto" },
+  { key: "linkedInExclusionsAndOtherChannels", label: "Da tenere fuori da LinkedIn", placeholder: "Es. offerte e aggiornamenti quotidiani" },
+  { key: "instagramTopics", label: "Instagram", placeholder: "Es. dimostrazioni visive e dietro le quinte" },
+  { key: "facebookTopics", label: "Facebook", placeholder: "Es. aggiornamenti e conversazioni con la comunità" },
+  { key: "googleBusinessTopics", label: "Google Business Profile", placeholder: "Es. informazioni utili sulla sede e sui servizi locali" },
+];
 
 const STANDARD_GOALS = ["Più richieste", "Più prenotazioni", "Notorietà locale", "Educare il pubblico", "Fiducia nel brand", "Traffico al sito"];
 
@@ -98,10 +116,14 @@ export function BrandPage() {
   const [analyzing, setAnalyzing] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const [logoAssets, setLogoAssets] = useState<Array<{id:string;name:string;mime_type:string|null}>>([]);
+  const loadVersion = useRef(0);
+  const activeProfileId = useRef<string | null>(null);
+  activeProfileId.current = selectedProfile?.id ?? null;
 
   const save = useCallback(async (draft: BrandDraft) => {
-    const profileId = selectedProfile?.id;
-    if (!profileId) return;
+    const profileId = draft.profileId;
+    const userContext = composeEditorialBrief(draft.userContext, draft.editorialRules);
+    if (userContext.length > 5000) throw new Error("Il brief e le regole dei post possono contenere fino a 5.000 caratteri in tutto.");
     await updateProfile(profileId, {
       name: draft.name,
       website_url: draft.website,
@@ -124,7 +146,7 @@ export function BrandPage() {
       services: draft.services,
       differentiators: draft.differentiators,
       value_propositions: draft.valuePropositions,
-      user_context: draft.userContext.trim() || null,
+      user_context: userContext || null,
       visual_identity: {
         ...existingVisualIdentity,
         detectedGoals: draft.detectedGoals,
@@ -142,20 +164,20 @@ export function BrandPage() {
       ? await neonClient.from("brand_profiles").update(payload).eq("profile_id", profileId).select("profile_id")
       : await neonClient.from("brand_profiles").insert(payload).select("profile_id");
     if (write.error) throw new Error("Salvataggio del brand non riuscito. Riprova.");
-  }, [selectedProfile?.id, updateProfile]);
+  }, [updateProfile]);
 
   const autosave = useAutoSaveDraft<BrandDraft>(save, 500);
 
   const load = useCallback(async () => {
     const profile = selectedProfile;
-    if (!profile) return;
+    if (!profile || profile.id !== activeProfileId.current) return;
+    const version = ++loadVersion.current;
     setLoading(true); setPageError(null);
     const result = await neonClient.from("brand_profiles").select("profile_id,description,business_model,location,service_area,target_audience,tone_of_voice,visual_identity,services,differentiators,value_propositions,goals,user_context").eq("profile_id", profile.id).maybeSingle();
-    setLoading(false);
-    if (result.error) { setPageError("Impossibile caricare il brand. Riprova."); return; }
+    if (version !== loadVersion.current || profile.id !== activeProfileId.current) return;
+    if (result.error) { setLoading(false); setPageError("Impossibile caricare il brand. Riprova."); return; }
     const row = result.data as BrandRow | null;
     const availableAssets = await neonClient.from("assets").select("id,name,mime_type").eq("profile_id",profile.id).eq("kind","IMAGE").in("mime_type",["image/png","image/jpeg"]).order("created_at",{ascending:false}).limit(60);
-    setLogoAssets(availableAssets.error ? [] : (availableAssets.data ?? []) as Array<{id:string;name:string;mime_type:string|null}>);
     const visual = row?.visual_identity && typeof row.visual_identity === "object" ? row.visual_identity as Record<string, unknown> : {};
     const activeGoals = stringList(row?.goals);
     let detectedGoals = stringList(visual.detectedGoals);
@@ -171,7 +193,11 @@ export function BrandPage() {
       if (!usage.error) detectedGoals = cachedDetectedGoals(usage.data?.metadata);
     }
     if (!detectedGoals.length) detectedGoals = activeGoals.filter((goal) => !STANDARD_GOALS.includes(goal));
+    if (version !== loadVersion.current || profile.id !== activeProfileId.current) return;
+    const brief = splitEditorialBrief(row?.user_context);
+    setLogoAssets(availableAssets.error ? [] : (availableAssets.data ?? []) as Array<{id:string;name:string;mime_type:string|null}>);
     autosave.replaceDraft({
+      profileId: profile.id,
       name: profile.name,
       description: row?.description ?? "",
       businessModel: row?.business_model ?? "",
@@ -194,8 +220,10 @@ export function BrandPage() {
       logoAssetId: typeof visual.logoAssetId === "string" ? visual.logoAssetId : "",
       brandKitApproved: visual.brandKitApproved === true,
       visualSummary: typeof visual.summary === "string" ? visual.summary : "",
-      userContext: row?.user_context ?? "",
+      userContext: brief.general,
+      editorialRules: brief.rules,
     });
+    setLoading(false);
   }, [selectedProfile?.id]);
 
   useEffect(() => { void load(); }, [load]);
@@ -241,7 +269,7 @@ export function BrandPage() {
   const specificGoals = useMemo(() => draft?.detectedGoals ?? [], [draft?.detectedGoals]);
   const visibleBrandSummary = professionalBrandSummary(draft?.visualSummary ?? "");
   if (!selectedProfile) return null;
-  if (loading || !draft) return <div className="page-content"><section className="panel">Caricamento…</section></div>;
+  if (loading || draft?.profileId !== selectedProfile.id) return <div className="page-content"><section className="panel">{pageError ?? "Caricamento…"}</section></div>;
 
   const patch = <K extends keyof BrandDraft>(field: K, value: BrandDraft[K]) => autosave.setDraft((current) => ({ ...current, [field]: value, brandKitApproved: field === "brandKitApproved" ? Boolean(value) : ["colors","fonts","logoUrl","logoAssetId","visualSummary","name"].includes(field) ? false : current.brandKitApproved }));
   const toggleGoal = (goal: string) => patch("goals", draft.goals.includes(goal) ? draft.goals.filter((item) => item !== goal) : [...draft.goals, goal]);
@@ -250,9 +278,22 @@ export function BrandPage() {
 
   const personal = selectedProfile.profile_type === "PERSONAL_BRAND";
   const palette = concreteColors(listFromText(draft.colors.join("\n")));
+  const briefLength = composeEditorialBrief(draft.userContext, draft.editorialRules).length;
+  const renderEditorialField = ({ key, label, placeholder }: (typeof editorialFields)[number]) => <label key={key} className="brand-editorial-field">
+    <span>{label}</span>
+    <textarea rows={3} maxLength={5000} value={draft.editorialRules[key] ?? ""} placeholder={placeholder}
+      onChange={(event) => {
+        const value = event.target.value;
+        autosave.setDraft((current) => ({ ...current, editorialRules: { ...current.editorialRules, [key]: value } }));
+      }} onBlur={() => void autosave.flush().catch(() => undefined)} />
+  </label>;
   const editorialProfile = <section className="panel brand-context-panel"><div className="panel-heading"><div><h2>{personal ? "Chi sei e cosa vuoi raccontare" : "Informazioni aggiuntive"}</h2><p>{personal ? "Raccogli esperienze, progetti, tono, temi per ogni canale e dettagli da tenere privati." : "Aggiungi dettagli non presenti sul sito che vuoi associare a questa attività."}</p></div></div>
-      <label className="brand-context-field"><span>{personal ? "Brief editoriale personale" : "Dettagli aggiuntivi"}</span><textarea rows={personal ? 11 : 7} maxLength={5000} aria-describedby="brand-context-helper" value={draft.userContext} placeholder="Es. servizi particolari, aree servite, modalità di lavoro, punti di forza o informazioni che non compaiono sul sito..." onChange={(event) => patch("userContext", event.target.value)} onBlur={() => void autosave.flush().catch(() => undefined)} /></label>
-      <div className="brand-context-meta" id="brand-context-helper"><div><p>Non inserire password, chiavi API o dati sensibili.</p><span>{draft.userContext.length}/5000</span></div><div className={`autosave-mini ${contextSaveClass}`} role="status" aria-live="polite"><span>Salvataggio automatico</span><strong>{contextSaveLabel}</strong></div></div>
+      <label className="brand-context-field"><span>{personal ? "Progetti ed esperienze da raccontare" : "Fatti e dettagli dell’attività"}</span><textarea rows={personal ? 9 : 6} maxLength={5000} aria-describedby="brand-context-helper" value={draft.userContext} placeholder="Es. servizi particolari, aree servite, modalità di lavoro, punti di forza o informazioni che non compaiono sul sito..." onChange={(event) => patch("userContext", event.target.value)} onBlur={() => void autosave.flush().catch(() => undefined)} /></label>
+      <fieldset className="brand-editorial-rules"><legend>Regole dei post</legend><div className="brand-editorial-grid">{editorialFields.map(renderEditorialField)}</div></fieldset>
+      <details className="brand-editorial-rules">
+        <summary>Regole per canale social</summary><div className="brand-editorial-grid">{editorialChannels.map(renderEditorialField)}</div>
+      </details>
+      <div className="brand-context-meta" id="brand-context-helper"><div><p>Non inserire password, chiavi API o dati sensibili.</p><span>{briefLength}/5000</span></div><div className={`autosave-mini ${contextSaveClass}`} role="status" aria-live="polite"><span>Salvataggio automatico</span><strong>{contextSaveLabel}</strong></div></div>
     </section>;
 
   return <div className="page-content"><header className="page-header"><div><p className="eyebrow">Brand · {draft.name}</p><h1>{personal ? "Il tuo personal brand" : "Identità dell’attività"}</h1><p>Il sistema usa il sito come base e mantiene i dati associati a questa attività.</p></div><div className="header-actions">{draft.website.trim() && <button className="compact-action" type="button" disabled={analyzing} onClick={() => void analyzeWebsite()}><RefreshCw size={15} className={analyzing ? "spin" : ""} /> {analyzing ? "Aggiornamento in corso…" : "Aggiorna dal sito"}</button>}</div></header>{(pageError || autosave.error) && <p className="form-error">{pageError || autosave.error}</p>}

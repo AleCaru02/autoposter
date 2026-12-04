@@ -45,17 +45,17 @@ function toJob(row: JobRow): RenderJob {
     duration: inputDuration(row.input),
     cinematic: readCinematicQuote((row.input as { cinematic?: unknown } | null)?.cinematic),
     designMode: designMode === "OPENAI" || designMode === "COMPARE" ? designMode : undefined,
-    designNarrator: designNarrator === "REALTIME" || designNarrator === "SARA" || designNarrator === "ITALIAN" ? designNarrator : undefined,
+    designNarrator: designNarrator === "REALTIME" || designNarrator === "SARA" || designNarrator === "ITALIAN" || designNarrator === "CORAL" ? designNarrator : undefined,
     voiceTrial: (row.input as { voiceTrial?: unknown } | null)?.voiceTrial === true,
     kind: row.kind === "REEL_AVATAR" ? "REEL_AVATAR" : "REEL_FACELESS",
   };
 }
 
-type ReelRequest = { profileId: string; sourceVariantId: string; requestId: string; dryRun?: boolean; kind?: "REEL_FACELESS" | "REEL_AVATAR" };
+type ReelRequest = { profileId: string; sourceVariantId: string; requestId: string; dryRun?: boolean; kind?: "REEL_FACELESS" | "REEL_AVATAR"; coralTrial?: boolean };
 
 function reelRequestKey(input: ReelRequest) {
   if (![input.profileId, input.sourceVariantId, input.requestId].every((value) => UUID.test(value))) throw new Error("REEL_ENQUEUE_INPUT_INVALID");
-  const prefix = input.kind === "REEL_AVATAR" ? "avatar" : "reel";
+  const prefix = input.coralTrial ? "reel-coral" : input.kind === "REEL_AVATAR" ? "avatar" : "reel";
   return `${prefix}${input.dryRun ? "-dry" : ""}:v1:${input.sourceVariantId}:${input.requestId}`;
 }
 
@@ -67,12 +67,14 @@ export async function findRequestedReelJob(sql: Sql, input: ReelRequest) {
   return rows[0];
 }
 
-export async function voiceTrialSource(sql: Sql, profileId: string, jobId: string) {
+export async function voiceTrialSource(sql: Sql, profileId: string, jobId: string, coral = false) {
   const [source] = await sql`
     select source_variant_id::text, jsonb_build_object('script', artifacts->'script', 'saraSample', artifacts->'saraSample') as artifacts
     from public.render_jobs
     where id=${jobId}::uuid and profile_id=${profileId}::uuid and state='READY_FOR_REVIEW' and kind='REEL_FACELESS'
-      and input->>'designMode'='COMPARE' and not (input ? 'voiceTrial') and artifacts->'voice'->>'model' not in (${REALTIME_NARRATION_MODEL},${ITALIAN_NARRATION_MODEL})
+      and input->>'designMode'='COMPARE' and not (input ? 'voiceTrial')
+      and ((${coral} and artifacts->'voice'->>'model'=${ITALIAN_NARRATION_MODEL}) or
+           (not ${coral} and artifacts->'voice'->>'model' not in (${REALTIME_NARRATION_MODEL},${ITALIAN_NARRATION_MODEL})))
       and jsonb_typeof(artifacts->'script')='object' and jsonb_typeof(artifacts->'saraSample')='object'` as unknown as
     Array<{ source_variant_id: string; artifacts: Pick<ReelArtifacts, "script" | "saraSample"> }>;
   return source?.source_variant_id && source.artifacts.script && source.artifacts.saraSample ? source : null;
@@ -97,12 +99,13 @@ export async function enqueueReelJob(sql: Sql, input: ReelRequest & { requestedB
   // One active job per source (unique partial index render_jobs_one_active_per_source): a double
   // click or a second tab with a new requestId gets the job already running, never a second paid run.
   const activeForSource = () => sql`
-    select id::text, state, false as created, (input ? 'cinematic') as cinematic, input->>'designMode' as design_mode, (input ? 'voiceTrial') as voice_trial from public.render_jobs
+    select id::text, state, false as created, (input ? 'cinematic') as cinematic, input->>'designMode' as design_mode,
+      (input ? 'voiceTrial') as voice_trial, (input->>'designNarrator'='CORAL') as coral_trial from public.render_jobs
     where profile_id=${input.profileId}::uuid and source_variant_id=${input.sourceVariantId}::uuid and kind=${kind}
       and state in ('QUEUED','RUNNING') and coalesce((input->>'dryRun')::boolean,false)=${dryRun}
-    order by created_at limit 1` as unknown as Promise<Array<{ id: string; state: string; created: boolean; cinematic: boolean; design_mode: string | null; voice_trial: boolean }>>;
+    order by created_at limit 1` as unknown as Promise<Array<{ id: string; state: string; created: boolean; cinematic: boolean; design_mode: string | null; voice_trial: boolean; coral_trial: boolean | null }>>;
   const reuse = (job: Awaited<ReturnType<typeof activeForSource>>[number]) => {
-    if (Boolean(job.cinematic) !== Boolean(input.cinematic) || (job.design_mode ?? undefined) !== input.designMode || Boolean(job.voice_trial) !== Boolean(input.voiceTrial))
+    if (Boolean(job.cinematic) !== Boolean(input.cinematic) || (job.design_mode ?? undefined) !== input.designMode || Boolean(job.voice_trial) !== Boolean(input.voiceTrial) || Boolean(job.coral_trial) !== Boolean(input.coralTrial))
       throw new Error("REEL_CINEMATIC_SOURCE_BUSY");
     return job;
   };
@@ -112,7 +115,7 @@ export async function enqueueReelJob(sql: Sql, input: ReelRequest & { requestedB
     select count(*)::int as count from public.render_jobs
     where profile_id=${input.profileId}::uuid and state in ('QUEUED','RUNNING')` as unknown as Array<{ count: number }>;
   if ((active[0]?.count ?? 0) >= 3) throw new Error("REEL_QUEUE_FULL");
-  const designNarrator = input.voiceTrial ? "REALTIME" : input.designMode === "COMPARE" ? "ITALIAN" : input.designMode ? DEFAULT_DESIGN_NARRATOR : undefined;
+  const designNarrator = input.voiceTrial ? input.coralTrial ? "CORAL" : "REALTIME" : input.designMode === "COMPARE" ? "ITALIAN" : input.designMode ? DEFAULT_DESIGN_NARRATOR : undefined;
   try {
     const rows = await sql`
       insert into public.render_jobs (profile_id,source_variant_id,kind,steps_total,idempotency_key,input,requested_by,step,steps_completed,artifacts)
@@ -343,6 +346,8 @@ export async function listRenderJobs(sql: Sql, profileId: string) {
              and job.artifacts ? 'video' and not (job.artifacts ? 'audioLevelRecovery') and job.attempt_count < job.max_attempts) as audio_level_repair_available,
            job.source_variant_id::text, job.output_variant_id::text, coalesce((job.input->>'dryRun')::boolean,false) as dry_run, job.kind, (job.input ? 'cinematic') as cinematic, job.input->>'designMode' as design_mode,
            (job.input->>'voiceTrial'='true') as voice_trial, job.input->>'designNarrator' as design_narrator,
+           (job.state='READY_FOR_REVIEW' and job.input->>'designMode'='COMPARE' and not (job.input ? 'voiceTrial')
+             and job.artifacts->'voice'->>'model'=${ITALIAN_NARRATION_MODEL} and job.artifacts ? 'saraSample') as coral_trial_available,
            (job.state='FAILED' and job.step='VOICE' and job.input->>'voiceTrial'='true'
              and job.last_error_code in ('REEL_VOICE_TOO_LONG','REEL_VOICE_PAUSE_TOO_LONG','OPENAI_REALTIME_VOICE_PROVIDER_ERROR')
              and not (job.artifacts ? 'voiceTimingSource') and job.attempt_count < job.max_attempts) as voice_trial_fit_available,

@@ -16,8 +16,9 @@ import { renderMotionFrames, validMotionDirection, type ReelMotionOverlay } from
 import { loudnessQa, longestNarrationPause, measureLoudness, narrationMixFilter, REEL_NARRATION_FILTER, probeAudioSeconds, probeReel, reelLoudnessRepairGain, reelTechnicalQa, type LoudnessMeasure, type ReelProbe } from "./reel-probe.js";
 import { SARA_NARRATION_MODEL, SARA_NARRATION_VOICE } from "./sara-tts.js";
 import { ITALIAN_NARRATION_MODEL, ITALIAN_NARRATION_VOICE, ITALIAN_VOICE_RESERVE_USD, REALTIME_NARRATION_MODEL } from "./openai-realtime-voice.js";
+import { CORAL_NARRATION_MODEL, CORAL_NARRATION_VOICE, CORAL_VOICE_RESERVE_USD } from "./openai-audio-narration.js";
 import { estimateTtsCostUsd, REEL_TTS_MODEL, REEL_TTS_VOICE, TTS_COST_BASIS, TTS_RATES } from "./openai-tts.js";
-import { DESIGN_ITALIAN_DURATION, DESIGN_ITALIAN_REEL_CAP_USD, DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION, DESIGN_VOICE_TRIAL_CAP_USD, renderDesignScene, SARA_CLOUD_MODEL, SARA_CLOUD_VOICE, type DesignNarrator } from "./reel-design.js";
+import { DESIGN_CORAL_TRIAL_CAP_USD, DESIGN_ITALIAN_DURATION, DESIGN_ITALIAN_REEL_CAP_USD, DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION, DESIGN_VOICE_TRIAL_CAP_USD, renderDesignScene, SARA_CLOUD_MODEL, SARA_CLOUD_VOICE, type DesignNarrator } from "./reel-design.js";
 import { VOICE_COMPARISON_RESERVE_USD, type VoiceAssessment } from "./reel-voice-comparison.js";
 import { countWords, DEFAULT_REEL_DURATION, planVoiceFit, REEL_DURATION_BOUNDS, REEL_MAX_VOICE_PAUSE_SECONDS, REEL_TAIL_SECONDS, scriptTargets, type ReelDurationPolicy } from "./reel-duration.js";
 
@@ -47,6 +48,7 @@ export function isSupportedReelVoice(narration: Pick<ReelVoiceArtifact, "model" 
   if (!narration || narration.blocked) return false;
   return (designed && ((narration.model === REEL_TTS_MODEL && narration.voice === REEL_TTS_VOICE) ||
     (narration.model === ITALIAN_NARRATION_MODEL && narration.voice === ITALIAN_NARRATION_VOICE) ||
+    (narration.model === CORAL_NARRATION_MODEL && narration.voice === CORAL_NARRATION_VOICE) ||
     (narration.model === SARA_CLOUD_MODEL && narration.voice === SARA_CLOUD_VOICE))) ||
     (narration.model === SARA_NARRATION_MODEL && narration.voice === SARA_NARRATION_VOICE) ||
     (narration.model === REALTIME_NARRATION_MODEL && narration.voice === "marin");
@@ -151,12 +153,12 @@ export function assertWithinJobCap(job: RenderJob, projectedRemainingUsd: number
 }
 
 export function jobDurationPolicy(job: Pick<RenderJob, "duration" | "cinematic" | "designMode" | "designNarrator">): ReelDurationPolicy {
-  if (job.designMode) return job.designNarrator === "ITALIAN" ? DESIGN_ITALIAN_DURATION : DESIGN_REEL_DURATION;
+  if (job.designMode) return job.designNarrator === "ITALIAN" || job.designNarrator === "CORAL" ? DESIGN_ITALIAN_DURATION : DESIGN_REEL_DURATION;
   return job.cinematic?.fixedDurationSeconds ? WAVESPEED_VOICE_POLICY : job.duration ?? { ...DEFAULT_REEL_DURATION };
 }
 
 function fixedReelDuration(job: RenderJob) {
-  return job.designMode && job.designNarrator !== "ITALIAN" ? DESIGN_REEL_DURATION.maxSeconds : job.cinematic?.fixedDurationSeconds;
+  return job.designMode && job.designNarrator !== "ITALIAN" && job.designNarrator !== "CORAL" ? DESIGN_REEL_DURATION.maxSeconds : job.cinematic?.fixedDurationSeconds;
 }
 
 export function narrationPauseMessage(seconds: number) {
@@ -249,9 +251,10 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
   return { artifacts: { ...job.artifacts, script: { ...script, direction: context.source.direction }, lengthControl }, cost };
 }
 
-async function compactRealtimePauses(source: string, output: string) {
+async function compactRealtimePauses(source: string, output: string, onlyLongPauses = false) {
+  const pauses = onlyLongPauses ? "stop_duration=0.75:stop_threshold=-46dB:stop_silence=0.34" : "stop_duration=0.30:stop_threshold=-46dB:stop_silence=0.22";
   const ffmpeg = await runMediaBinary("ffmpeg", ["-y", "-loglevel", "error", "-i", source, "-af",
-    "silenceremove=start_periods=1:start_duration=0.015:start_threshold=-48dB:start_silence=0.10:stop_periods=-1:stop_duration=0.30:stop_threshold=-46dB:stop_silence=0.22", output], { timeoutMs: 35_000 });
+    `silenceremove=start_periods=1:start_duration=0.015:start_threshold=-48dB:start_silence=0.10:stop_periods=-1:${pauses}`, output], { timeoutMs: 35_000 });
   if (ffmpeg.code !== 0) throw new ReelPipelineError("REEL_VOICE_TRIAL_FIT_FAILED", false);
 }
 
@@ -285,8 +288,8 @@ export async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelCont
   if (existing?.blocked) throw new ReelPipelineError(existing.blocked.code, false, existing.blocked.message);
   if (existing) return { artifacts: job.artifacts, cost: 0 }; // resume: already paid and persisted
   if (job.voiceTrial && job.artifacts.voiceTimingSource) return fitSavedRealtimeVoice(job, deps, job.artifacts.voiceTimingSource);
-  const narrator = job.voiceTrial ? "REALTIME" : job.designNarrator;
-  const voiceReserve = narrator === "SARA" ? 0 : narrator === "ITALIAN" ? ITALIAN_VOICE_RESERVE_USD : REEL_COST_RESERVE_USD.voice;
+  const narrator = job.designNarrator ?? (job.voiceTrial ? "REALTIME" : undefined);
+  const voiceReserve = narrator === "CORAL" ? CORAL_VOICE_RESERVE_USD : narrator === "SARA" ? 0 : narrator === "ITALIAN" ? ITALIAN_VOICE_RESERVE_USD : REEL_COST_RESERVE_USD.voice;
   assertWithinJobCap(job, voiceReserve + (job.kind === "REEL_AVATAR" ? 0 : visualCostReserve(job, script.scenes.length, policy)), capUsd);
   const text = narrationText(script);
   const prepareVoice = async () => {
@@ -305,9 +308,12 @@ export async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelCont
       let audio = spoken.value.audio;
       let mimeType: string = spoken.value.mimeType ?? "audio/mpeg";
       let seconds = rawSeconds;
-      if ((narrator === "REALTIME" || narrator === "ITALIAN") && spoken.value.matchedScript !== false && fit.action === "BLOCK" && fit.code === "REEL_VOICE_TOO_LONG") {
+      const tooLong = fit.action === "BLOCK" && fit.code === "REEL_VOICE_TOO_LONG";
+      const longCoralPause = narrator === "CORAL" && spoken.value.matchedScript !== false && !tooLong
+        && await longestNarrationPause(rawPath, rawSeconds, REEL_NARRATION_FILTER).catch(() => 0) > REEL_MAX_VOICE_PAUSE_SECONDS;
+      if (spoken.value.matchedScript !== false && (((narrator === "REALTIME" || narrator === "ITALIAN" || narrator === "CORAL") && tooLong) || longCoralPause)) {
         const compact = join(dir, "compact.wav");
-        const compactSeconds = await compactRealtimePauses(rawPath, compact).then(() => probeAudioSeconds(compact)).catch(() => null);
+        const compactSeconds = await compactRealtimePauses(rawPath, compact, longCoralPause).then(() => probeAudioSeconds(compact)).catch(() => null);
         const compactFit = compactSeconds === null ? fit : planVoiceFit(compactSeconds, policy, fixedDuration);
         if (compactSeconds !== null && compactFit.action !== "BLOCK") {
           measuredPath = compact;
@@ -403,7 +409,7 @@ async function prepareReelDesign(job: RenderJob, deps: ReelDeps, capUsd: number)
   if (job.designMode !== "COMPARE") return { artifacts: job.artifacts, cost: 0 };
   const saraSample = job.artifacts.saraSample ?? await saveSaraComparison(job, deps);
   const artifacts = { ...job.artifacts, saraSample };
-  if ((job.voiceTrial || job.designNarrator === "ITALIAN") && job.artifacts.voice && deps.assessVoices) {
+  if (((job.voiceTrial && job.designNarrator !== "CORAL") || job.designNarrator === "ITALIAN") && job.artifacts.voice && deps.assessVoices) {
     const voice = job.artifacts.voice;
     const assess = deps.assessVoices;
     const dir = mkdtempSync(join(tmpdir(), "reel-voice-compare-"));
@@ -681,7 +687,7 @@ export type AdvanceResult =
 
 /** Runs steps until done or until the deadline would be exceeded by the next heavy step. */
 export async function advanceRenderJob(job: RenderJob, deps: ReelDeps, options: { deadlineAt: number; reserveMs?: Partial<Record<ReelStep, number>>; maxCostUsd?: number }): Promise<AdvanceResult> {
-  const capUsd = job.voiceTrial ? DESIGN_VOICE_TRIAL_CAP_USD : job.designNarrator === "ITALIAN" ? DESIGN_ITALIAN_REEL_CAP_USD : job.designMode ? DESIGN_REEL_CAP_USD : job.cinematic?.capUsd ?? options.maxCostUsd ?? DEFAULT_REEL_JOB_MAX_COST_USD;
+  const capUsd = job.designNarrator === "CORAL" ? DESIGN_CORAL_TRIAL_CAP_USD : job.voiceTrial ? DESIGN_VOICE_TRIAL_CAP_USD : job.designNarrator === "ITALIAN" ? DESIGN_ITALIAN_REEL_CAP_USD : job.designMode ? DESIGN_REEL_CAP_USD : job.cinematic?.capUsd ?? options.maxCostUsd ?? DEFAULT_REEL_JOB_MAX_COST_USD;
   const reserve: Record<ReelStep, number> = { SCRIPT: 60_000, VOICE: 45_000, VISUALS: job.designMode === "COMPARE" ? 220_000 : 90_000,
     AVATAR: 0, RENDER: job.designMode ? 275_000 : 150_000, QA: 10_000, DONE: 0, ...(options.reserveMs ?? {}) };
   if (job.kind === "REEL_FACELESS" && !job.dry_run && !job.cinematic && !job.designMode)

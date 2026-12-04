@@ -10,6 +10,7 @@ import { synthesizeSaraNarration } from "./sara-tts.js";
 import { synthesizeRealtimeNarration } from "./openai-realtime-voice.js";
 import { synthesizeNarration } from "./openai-tts.js";
 import { assessItalianNarration } from "./reel-voice-comparison.js";
+import { synthesizeCoralNarration } from "./openai-audio-narration.js";
 import { SARA_CLOUD_MODEL, SARA_CLOUD_VOICE } from "./reel-design.js";
 import { fetchArtifact, storeReelArtifact } from "./reel-storage.js";
 import { finalizeRenderJob, saveRenderStep } from "./render-jobs.js";
@@ -263,6 +264,7 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
       },
     } : undefined,
     async synthesizeDesign(text, tone, policy, previousSeconds, narrator) {
+      if (narrator === "CORAL") return synthesizeCoralNarration({ apiKey, text, targetSeconds: previousSeconds && previousSeconds < 28 ? 33 : 31 });
       if (narrator === "ITALIAN") {
         const targetSeconds = previousSeconds && previousSeconds < 28 ? policy.minSeconds + 3 : policy.minSeconds + 1;
         return realtimeVoice({ apiKey, text, tone, targetSeconds, italianDirection: true });

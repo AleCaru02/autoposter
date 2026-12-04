@@ -137,6 +137,7 @@ export async function loadProfileBrandContext(sql: any, profile: EditorialProfil
     visualIdentity: row?.visual_identity ?? null,
     brand: {
       profileName: profile.name,
+      profileType: profile.profile_type,
       industry: profile.industry,
       websiteUrl: profile.website_url,
       description: row?.description ?? null,
@@ -144,7 +145,9 @@ export async function loadProfileBrandContext(sql: any, profile: EditorialProfil
       location: row?.location ?? null,
       serviceArea: row?.service_area ?? null,
       target: summary(row?.target_audience),
+      audienceSegments: strings(asObject(row?.target_audience).segments),
       tone: summary(row?.tone_of_voice),
+      toneTraits: strings(asObject(row?.tone_of_voice).traits),
       goals: strings(row?.goals),
       userContext: row?.user_context ?? null,
       confirmedWebsiteContent: pages.filter((page) => Boolean(page.content_text)).map((page) => ({url:page.url,title:page.title,text:page.content_text ?? ""})),

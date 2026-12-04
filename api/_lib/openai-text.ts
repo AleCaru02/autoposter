@@ -12,6 +12,7 @@ export type SocialFormat = "POST" | "CAROUSEL" | "STORY";
 
 export type BrandContext = {
   profileName: string;
+  profileType?: "BUSINESS" | "PERSONAL_BRAND";
   industry: string | null;
   websiteUrl: string | null;
   description: string | null;
@@ -20,6 +21,8 @@ export type BrandContext = {
   serviceArea: string | null;
   target: string | null;
   tone: string | null;
+  toneTraits?: string[];
+  audienceSegments?: string[];
   goals: string[];
   userContext?: string | null;
   authorizedSource?: {
@@ -679,6 +682,7 @@ export async function generateSocialText(options: GenerateOptions): Promise<Open
     platformStrategies: selectedPlatformStrategies(options.providers),
     brand: {
       name: options.brand.profileName,
+      profileType: options.brand.profileType ?? null,
       industry: options.brand.industry,
       websiteUrl: options.brand.websiteUrl,
       description: options.brand.description,
@@ -686,7 +690,9 @@ export async function generateSocialText(options: GenerateOptions): Promise<Open
       location: options.brand.location,
       serviceArea: options.brand.serviceArea,
       target: options.brand.target,
+      audienceSegments: options.brand.audienceSegments ?? [],
       tone: options.brand.tone,
+      toneTraits: options.brand.toneTraits ?? [],
       goals: options.brand.goals,
       userProvidedContext: options.brand.userContext?.trim() || null,
       editorialPreferences: editorialPreferences(options.brand.userContext),
