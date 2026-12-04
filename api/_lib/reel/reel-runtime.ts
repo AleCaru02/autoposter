@@ -9,6 +9,7 @@ import { generateReelScript } from "./reel-script.js";
 import { synthesizeSaraNarration } from "./sara-tts.js";
 import { synthesizeRealtimeNarration } from "./openai-realtime-voice.js";
 import { synthesizeNarration } from "./openai-tts.js";
+import { assessItalianNarration } from "./reel-voice-comparison.js";
 import { fetchArtifact, storeReelArtifact } from "./reel-storage.js";
 import { finalizeRenderJob, saveRenderStep } from "./render-jobs.js";
 import { ReelPipelineError, type Metered, type ReelContext, type ReelDeps, type RenderJob } from "./reel-pipeline.js";
@@ -17,6 +18,15 @@ import { pollHiggsfieldReel, submitHiggsfieldReel } from "../reel-video-provider
 import { pollWavespeedShot, submitWavespeedShot } from "./wavespeed-video.js";
 
 export type ReelRuntimeEnv = Record<string, string | undefined>;
+
+async function realtimeVoice(input: Parameters<typeof synthesizeRealtimeNarration>[0]) {
+  const spoken = await synthesizeRealtimeNarration(input);
+  return {
+    value: { audio: spoken.audio, model: spoken.model, voice: spoken.voice, mimeType: "audio/wav" as const, matchedScript: spoken.matchedScript },
+    usage: [{ operation: "REEL_TTS", model: spoken.model, inputTokens: spoken.usage.inputTokens, outputTokens: spoken.usage.outputTokens,
+      costUsd: spoken.usage.costUsd, metadata: { voice: spoken.voice, request_id: spoken.requestId, cost_basis: spoken.usage.costBasis } }],
+  };
+}
 
 async function downloadCinematicClip(rawUrl: string, hosts: string[]) {
   const url = new URL(rawUrl);
@@ -251,7 +261,11 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
         return storeReelArtifact({ profileId: job.profile_id, jobId: job.id, name: `scene-${index}.mp4`, body: bytes, contentType: "video/mp4", token: env.BLOB_READ_WRITE_TOKEN });
       },
     } : undefined,
-    async synthesizeDesign(text, tone, policy, previousSeconds) {
+    async synthesizeDesign(text, tone, policy, previousSeconds, voiceTrial) {
+      if (voiceTrial) {
+        const targetSeconds = policy.maxSeconds - 1;
+        return realtimeVoice({ apiKey, text, tone, targetSeconds });
+      }
       const { audio, model, voice, requestId } = await synthesizeNarration({ apiKey, text, tone, targetSeconds: policy.maxSeconds - 1, previousSeconds });
       return { value: { audio, model, voice }, usage: [{ operation: "REEL_TTS", model, inputTokens: null,
         outputTokens: null, costUsd: null, metadata: { provider_request_id: requestId } }] };
@@ -260,6 +274,7 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
       const { synthesizeSaraInWorker } = await import("./sara-cloud.js");
       return synthesizeSaraInWorker(lines);
     },
+    assessVoices: (realtimeMp3, saraMp3) => assessItalianNarration(apiKey, realtimeMp3, saraMp3),
     async synthesize(text, tone, policy, recoverVoice) {
       try {
         if (!recoverVoice && env.FAL_KEY?.trim()) return await synthesizeSaraNarration(env.FAL_KEY, text);
@@ -268,12 +283,7 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
         if (!/^REEL_SARA_HTTP_(401|403|404)$/.test(code)) throw new ReelPipelineError(code, false);
       }
       const targetSeconds = policy.minSeconds === policy.maxSeconds ? policy.maxSeconds - 2 : undefined;
-      const spoken = await synthesizeRealtimeNarration({ apiKey, text, tone, targetSeconds });
-      return {
-        value: { audio: spoken.audio, model: spoken.model, voice: spoken.voice, mimeType: "audio/wav", matchedScript: spoken.matchedScript },
-        usage: [{ operation: "REEL_TTS", model: spoken.model, inputTokens: spoken.usage.inputTokens, outputTokens: spoken.usage.outputTokens,
-          costUsd: spoken.usage.costUsd, metadata: { voice: spoken.voice, request_id: spoken.requestId, cost_basis: spoken.usage.costBasis } }],
-      };
+      return realtimeVoice({ apiKey, text, tone, targetSeconds });
     },
     store: (job, name, body, contentType) => storeReelArtifact({ profileId: job.profile_id, jobId: job.id, name, body, contentType, token: env.BLOB_READ_WRITE_TOKEN }),
     fetchArtifact: (url) => fetchArtifact(url),

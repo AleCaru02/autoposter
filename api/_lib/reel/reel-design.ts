@@ -8,6 +8,7 @@ import { woffToSfnt } from "../woff-to-sfnt.js";
 import { runMediaBinary } from "./media-binaries.js";
 
 export const DESIGN_REEL_CAP_USD = 0.21;
+export const DESIGN_VOICE_TRIAL_CAP_USD = 0.12;
 export const DESIGN_REEL_DURATION = { minSeconds: 30, maxSeconds: 30, source: "CONTENT" } as const;
 export const DESIGN_ICONS = ["KEY", "DOOR", "BOX", "SCREEN", "NUMBER", "CHECK", "SOUND", "PATH", "CHART", "NOTE", "HOME"] as const;
 type Icon = typeof DESIGN_ICONS[number];
