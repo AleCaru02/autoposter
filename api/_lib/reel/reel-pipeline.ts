@@ -193,14 +193,18 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
   let script = first.value;
   let attempts = 1;
   let errors = validateReelScript(script, context.source, policy, exactScenes);
-  const canCorrect = errors.length > 0 && errors.every((code) => (REEL_SCRIPT_LENGTH_ERRORS as readonly string[]).includes(code) || code === "REEL_SCRIPT_MOTION_MISSING" || code === "REEL_SCRIPT_EDITORIAL_CTA");
+  const canCorrect = errors.length > 0 && errors.every((code) =>
+    (REEL_SCRIPT_LENGTH_ERRORS as readonly string[]).includes(code)
+    || ["REEL_SCRIPT_MOTION_MISSING", "REEL_SCRIPT_EDITORIAL_CTA", "REEL_SCRIPT_REPEATED_SHOT", "REEL_SCRIPT_VISUAL_BRIEF_WEAK"].includes(code));
   if (canCorrect) {
     // One corrective rewrite (~0,01 $) is far cheaper than paying images for a Reel that is too long.
     assertWithinJobCap({ ...job, cost_usd: job.cost_usd + cost }, REEL_COST_RESERVE_USD.script + worstRest, capUsd);
     const words = countWords(narrationText(script));
     const sceneCount = exactScenes ? `${exactScenes} scene` : `${targets.minScenes}-${targets.maxScenes} scene`;
     const fixMotion = errors.includes("REEL_SCRIPT_MOTION_MISSING") ? " In almeno due scene indica una reazione grafica valida con le posizioni del gesto e l'istante in cui avviene." : "";
-    const feedback = `La versione precedente aveva ${words} parole e ${script.scenes.length} scene. Riscrivila con ${targets.minWords}-${targets.maxWords} parole totali di voiceover e ${sceneCount}, mantenendo hook, messaggio e call to action.${fixMotion}`;
+    const fixVisuals = errors.some((code) => code === "REEL_SCRIPT_REPEATED_SHOT" || code === "REEL_SCRIPT_VISUAL_BRIEF_WEAK")
+      ? " Correggi le inquadrature ripetute o generiche. Fai avanzare un gesto, mostra una prova da vicino o cambia lo stato di un oggetto. Mantieni la stessa ambientazione e palette." : "";
+    const feedback = `La versione precedente aveva ${words} parole e ${script.scenes.length} scene. Riscrivila con ${targets.minWords}-${targets.maxWords} parole totali di voiceover e ${sceneCount}, mantenendo hook, messaggio e call to action.${fixMotion}${fixVisuals}`;
     const second = await request(`reel-script:v1:${job.id}:fix1`, feedback);
     cost += second.costUsd;
     script = second.value;

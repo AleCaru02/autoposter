@@ -4,7 +4,7 @@ import { neon } from "@neondatabase/serverless";
 import { waitUntil } from "@vercel/functions";
 import { handleUploadPresigned, type HandleUploadPresignedBody } from "@vercel/blob/client";
 import { advanceRenderJob, ReelPipelineError } from "./_lib/reel/reel-pipeline.js";
-import { claimDueRenderJobs, claimRenderJob, classifyRenderError, enqueueReelJob, failRenderJob, listRenderJobs, yieldRenderJob } from "./_lib/reel/render-jobs.js";
+import { claimDueRenderJobs, claimRenderJob, classifyRenderError, enqueueReelJob, failRenderJob, findRequestedReelJob, listRenderJobs, yieldRenderJob } from "./_lib/reel/render-jobs.js";
 import { createReelRuntime, loadReelContext } from "./_lib/reel/reel-runtime.js";
 import { reelStorageConfigured } from "./_lib/reel/reel-storage.js";
 import { importLocalReel, signLocalReelUpload } from "./_lib/reel/local-reel-import.js";
@@ -305,20 +305,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const dryRun = req.body?.dryRun === true;
       if (dryRun && !dryRunAllowed()) return res.status(403).json({ error: "REEL_DRY_RUN_NOT_ALLOWED" });
       const missing = dryRun ? readiness.missing.filter((key) => key !== "OPENAI_API_KEY" && key !== "FAL_KEY") : readiness.missing;
-      if (missing.length) return res.status(409).json({ error: "REEL_ENGINE_NOT_CONFIGURED", missing });
+      const databaseUrl = process.env.DATABASE_URL;
+      if (!databaseUrl) return res.status(409).json({ error: "REEL_ENGINE_NOT_CONFIGURED", missing });
       const sourceVariantId = String(req.body?.sourceVariantId ?? "");
       const requestId = String(req.body?.requestId ?? "");
       if (!UUID.test(sourceVariantId) || !UUID.test(requestId)) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
-      const sql = neon(process.env.DATABASE_URL!);
+      const sql = neon(databaseUrl);
       const kind = req.body?.kind === "REEL_AVATAR" ? "REEL_AVATAR" : "REEL_FACELESS";
       const wantsCinematic = req.body?.cinematic === true;
       if (wantsCinematic && (dryRun || kind === "REEL_AVATAR")) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
       if (!wantsCinematic && !dryRun && kind === "REEL_FACELESS")
         return res.status(409).json({ error: "REEL_CINEMATIC_MOTION_REQUIRED" });
+      const reelRequest = { profileId, sourceVariantId, requestId, dryRun, kind } as const;
+      const previousJob = await findRequestedReelJob(sql, reelRequest);
+      if (previousJob) return res.status(202).json({ jobId: previousJob.id, state: previousJob.state, created: false });
+      if (missing.length) return res.status(409).json({ error: "REEL_ENGINE_NOT_CONFIGURED", missing });
       const cinematic = wantsCinematic ? authorizeCinematicQuote(cinematicConfig(process.env), req.body?.duration, req.body?.approvedMaxCostUsd) : undefined;
       if (cinematic) {
         const policy = normalizeDurationPolicy(req.body.duration, "CONTENT")!;
-        const databaseUrl = process.env.DATABASE_URL!;
         const entitlement = new EntitlementUsageService(databaseUrl);
         const allowed = await entitlement.canUseCapability(profileId, cinematicCapability(cinematic.provider), cinematicShotCount(policy, cinematic.provider));
         if (!allowed.allowed) return res.status(409).json({ error: "REEL_CINEMATIC_CAPABILITY_UNAVAILABLE" });
@@ -334,7 +338,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (blocked) return res.status(409).json({ error: blocked });
       }
       const duration = cinematic?.fixedDurationSeconds ? WAVESPEED_VOICE_POLICY : req.body?.duration ?? undefined;
-      const queued = await enqueueReelJob(sql, { profileId, sourceVariantId, requestId, requestedBy: access.ownerId, dryRun, duration, kind, cinematic });
+      const queued = await enqueueReelJob(sql, { ...reelRequest, requestedBy: access.ownerId, duration, cinematic });
       if (queued.created) {
         const deadlineAt = Date.now() + WORK_BUDGET_MS;
         waitUntil(driveRenderJob(queued.id, deadlineAt, 0).catch((reason) => {

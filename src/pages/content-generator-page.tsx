@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, CalendarDays, ChevronDown, Eye, Globe2, LoaderCircle, Pause, Play, Settings2, ShieldCheck, Sparkles, WandSparkles } from "lucide-react";
+import { ArrowRight, CalendarDays, ChevronDown, Clapperboard, Eye, Globe2, LoaderCircle, Pause, Play, Settings2, ShieldCheck, Sparkles, WandSparkles } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import type { EditorialResearchMode } from "../../api/_lib/editorial-research";
 import { authenticatedApiToken } from "../lib/auth-token";
@@ -262,9 +262,18 @@ export function ContentGeneratorPage() {
         <h1>Il tuo piano editoriale</h1>
         <p>I temi vengono scelti per la tua attività. Qui controlli il piano, non devi scrivere ogni singolo post.</p>
       </div>
-      <NavLink className="editorial-heading-link" to="/app/calendario"><CalendarDays size={16}/> Calendario <ArrowRight size={15}/></NavLink>
+      <div className="editorial-heading-actions" aria-label="Azioni sui contenuti">
+        <button type="button" className="primary-button" aria-expanded={showManualComposer} aria-controls="manual-content-area" onClick={() => setShowManualComposer(value => !value)}>
+          <Sparkles size={16} aria-hidden="true" /> {showManualComposer ? "Chiudi creazione" : "Crea contenuto"}
+        </button>
+        <a className="editorial-heading-link" href="#reel-studio"><Clapperboard size={16} aria-hidden="true" /> Crea Reel</a>
+        <NavLink className="editorial-heading-link" to="/app/calendario"><CalendarDays size={16} aria-hidden="true" /> Calendario <ArrowRight size={15} aria-hidden="true" /></NavLink>
+      </div>
     </header>
 
+    <div id="manual-content-area" hidden={!showManualComposer}>
+      {showManualComposer && <div className="editorial-manual-composer"><ManualContentComposer key={selectedProfile.id} profileId={selectedProfile.id} profileName={selectedProfile.name} profileType={selectedProfile.profile_type} profiles={profiles} researchMode={overview.settings.researchMode} /></div>}
+    </div>
     {error && <div className="editorial-alert" role="alert"><ShieldCheck size={18}/><p>{error}</p></div>}
     {autopilotNotice && <div className="editorial-alert subtle" role="status"><Globe2 size={18}/><p>{autopilotNotice}</p></div>}
     {settingsSaving && <p className="editorial-saving-status" role="status">Salvataggio preferenze…</p>}
@@ -356,14 +365,8 @@ export function ContentGeneratorPage() {
       </div>
     </details>
 
+    <ReelStudioPanel key={selectedProfile.id} profileId={selectedProfile.id} />
     <AvatarStudioPanel profileId={selectedProfile.id} />
-    <ReelStudioPanel profileId={selectedProfile.id} />
-
-    <section className="panel editorial-manual">
-      <div><h2>Un contenuto fuori piano?</h2><p>La creazione manuale è facoltativa: usala solo per una richiesta speciale.</p></div>
-      <button type="button" className="secondary-button" aria-expanded={showManualComposer} onClick={() => setShowManualComposer(value => !value)}>{showManualComposer ? "Chiudi strumento" : "Apri creazione manuale"} <ChevronDown size={16}/></button>
-      {showManualComposer && <div className="editorial-manual-composer"><ManualContentComposer profileId={selectedProfile.id} profileName={selectedProfile.name} profileType={selectedProfile.profile_type} profiles={profiles} researchMode={overview.settings.researchMode} /></div>}
-    </section>
 
     <section className="editorial-workflow-footer" aria-label="Prossime sezioni"><p className="eyebrow">NEL TUO FLUSSO DI LAVORO</p><CustomerWorkflowJourney current="CREATE" /></section>
   </div>;

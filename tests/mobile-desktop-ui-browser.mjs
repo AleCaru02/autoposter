@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { chromium, webkit, devices } from "playwright";
 import { spawn } from "node:child_process";
 
@@ -546,6 +546,174 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
   }
 }
 
+async function verifyCustomerCreationJourney(browser) {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const context = await browser.newContext({ ...contextOptions(viewport), reducedMotion: "reduce" });
+    const page = await context.newPage();
+    const blockedWrites = await installFixtureRoutes(page);
+    const topic = "Come evitare il riflesso sullo schermo alle quattro";
+    const hook = "Abbiamo spostato la scrivania dopo una prova";
+    const caption = "Alle quattro abbiamo osservato il riflesso dalla sedia. Ruotando la scrivania la luce è entrata di lato.";
+    const editedCaption = caption + " Prova dalla stessa sedia prima di scegliere una posizione.";
+    const generation = {
+      content: { editorialTopic: topic, editorialAngle: hook, strategySummary: "Mostrare una scelta di progetto", variants: [
+        { provider: "FACEBOOK", format: "POST", eligible: true, hook, caption, cta: null, hashtags: [],
+          visualBrief: "Mostra il riflesso dell’arco sullo schermo visto dalla sedia.", altText: "La finestra riflessa nello schermo", factualBasis: [] },
+      ] },
+      editorialContext: { profileType: "BUSINESS", pillar: null, sourceProfileId: null, sourceProfileIds: [], sourceRefs: [], audience: {}, factProvenance: [], externalSources: [] },
+    };
+    let savedItem;
+    let savedVariant;
+    let visualRejected = false;
+    let cloudReady = false;
+    let firstRequestId;
+    let enqueues = 0;
+    const jobId = "22222222-2222-4222-8222-222222222222";
+    await page.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const method = request.method();
+      if (url.hostname === dataApiHost && (url.pathname.endsWith("/content_items") || url.pathname.endsWith("/content_variants"))) {
+        const isItem = url.pathname.endsWith("/content_items");
+        if (method === "POST") {
+          if (isItem) {
+            savedItem = request.postDataJSON();
+            assert.equal(savedItem.topic, topic);
+            return route.fulfill({ json: savedItem, headers: cors(base) });
+          }
+          const [submittedVariant] = request.postDataJSON();
+          savedVariant = { ...submittedVariant, created_at: submittedVariant.updated_at,
+            qa_status: "PENDING", visual_generation_status: "PENDING", image_asset_id: null };
+          assert.equal(savedVariant.caption, editedCaption);
+          return route.fulfill({ json: [savedVariant], headers: cors(base) });
+        }
+        if (method === "PATCH" && savedVariant && url.searchParams.get("id") === `eq.${savedVariant.id}`) {
+          savedVariant = { ...savedVariant, ...request.postDataJSON() };
+          return route.fulfill({ status: 204, headers: cors(base) });
+        }
+        const saved = isItem ? savedItem : savedVariant;
+        if (method === "GET" && saved) return route.fulfill({ json: [saved], headers: cors(base) });
+      }
+      if (url.origin === base && url.pathname === "/api/generate-text" && method === "POST") {
+        const body = request.postDataJSON();
+        assert.equal(body.topic, topic);
+        assert.deepEqual(body.providers, ["FACEBOOK"]);
+        assert.deepEqual(body.formats, ["POST"]);
+        return route.fulfill({ json: generation });
+      }
+      if (url.origin === base && url.pathname === "/api/generate-text/status" && method === "POST") {
+        return route.fulfill({ json: { state: "COMPLETED", result: generation } });
+      }
+      if (url.origin === base && url.pathname === "/api/content-review" && method === "POST") {
+        const body = request.postDataJSON();
+        assert.equal(body.variantId, savedVariant?.id);
+        assert.equal(body.caption, editedCaption);
+        return route.fulfill({ json: { variantId: savedVariant.id, approvalStatus: "PENDING", workflowStatus: "DRAFT",
+          contentStatus: "IN_REVIEW", updatedAt: savedVariant.updated_at } });
+      }
+      if (url.origin === base && url.pathname === "/api/generate-image" && method === "POST") {
+        assert.equal(request.postDataJSON().contentVariantId, savedVariant?.id);
+        visualRejected = true;
+        return route.fulfill({ status: 422, json: { error: "CREATIVE_CONCEPT_REJECTED" } });
+      }
+      if (url.origin === base && url.pathname === "/api/render/status" && method === "GET") {
+        return route.fulfill({ json: {
+          engine: cloudReady ? { ready: true, missing: [], cinematicQuotes: { "30-30": 0.62 }, cinematicProvider: "WAVESPEED" }
+            : { ready: false, missing: ["REEL_ENGINE_ENABLED", "BLOB_READ_WRITE_TOKEN"] },
+          jobs: enqueues ? [{ id: jobId, state: "READY_FOR_REVIEW", step: "DONE", steps_completed: 5, steps_total: 5,
+            last_error_code: null, cost_usd: 0.32, created_at: new Date().toISOString(), title: "Luce di lato",
+            hook, video_url: null, cover_url: null, duration_seconds: 30, cinematic: true }] : [],
+        } });
+      }
+      if (url.origin === base && url.pathname === "/api/render/local-brief" && method === "GET") {
+        assert.equal(url.searchParams.get("sourceVariantId"), savedVariant?.id);
+        return route.fulfill({ json: { version: 1, duration: { minSeconds: 30, maxSeconds: 60 }, source: { caption: editedCaption } } });
+      }
+      if (url.origin === base && url.pathname === "/api/render/enqueue" && method === "POST") {
+        const body = request.postDataJSON();
+        assert.equal(body.sourceVariantId, savedVariant?.id);
+        assert.deepEqual(body.duration, { minSeconds: 30, maxSeconds: 30 });
+        assert.equal(body.approvedMaxCostUsd, 0.62);
+        assert.equal(body.cinematic, true);
+        enqueues += 1;
+        if (enqueues === 1) {
+          firstRequestId = body.requestId;
+          return route.fulfill({ status: 503, json: { error: "RENDER_ROUTE_FAILED" } });
+        }
+        assert.equal(body.requestId, firstRequestId, "retry after reload must recover the same Reel request");
+        return route.fulfill({ status: 202, json: { jobId, created: false, state: "READY_FOR_REVIEW" } });
+      }
+      return route.fallback();
+    });
+    try {
+      await open(page, "/app/contenuti", "Il tuo piano editoriale");
+      const create = page.getByRole("button", { name: "Crea contenuto", exact: true });
+      assert.ok((await create.boundingBox())?.y < viewport.height, "the creation action is in the first viewport");
+      await create.click();
+      const composer = page.locator(".editorial-manual-composer");
+      const input = composer.getByRole("textbox", { name: "Di cosa vuoi parlare?" });
+      assert.equal(await input.evaluate((node) => node === document.activeElement), true);
+      await input.fill(topic);
+      for (const choice of await composer.getByRole("checkbox").all()) {
+        if (await choice.isChecked()) await choice.uncheck();
+      }
+      await composer.getByRole("checkbox", { name: "Facebook", exact: true }).check();
+      await composer.getByRole("button", { name: "Genera contenuto", exact: true }).click();
+      await composer.getByRole("textbox", { name: "Testo", exact: true }).fill(editedCaption);
+      await composer.getByRole("button", { name: "Salva per la revisione" }).click();
+      await composer.getByRole("link", { name: "Aggiungi immagine e approva" }).click();
+      await page.getByRole("heading", { name: "Revisione contenuti" }).waitFor();
+      await page.getByRole("button", { name: "Genera immagine", exact: true }).click();
+      await page.getByText("Il concept visivo è troppo generico.", { exact: false }).waitFor();
+      assert.equal(visualRejected, true);
+      await assertNoDocumentOverflow(page, "revisione nuova " + viewport.width);
+      await open(page, "/app/contenuti", "Il tuo piano editoriale");
+      const studio = page.locator("#reel-studio");
+      await page.getByRole("link", { name: "Crea Reel", exact: true }).click();
+      await studio.getByLabel("Contenuto di partenza").selectOption(savedVariant.id);
+      await studio.getByText("Per caricare un MP4, l’archivio video va configurato.", { exact: false }).waitFor();
+      assert.equal(await studio.getByLabel("File MP4 del Reel").isDisabled(), true);
+      const [brief] = await Promise.all([
+        page.waitForEvent("download", { timeout: 10_000 }),
+        studio.getByRole("button", { name: "Scarica brief per il PC" }).press("Enter"),
+      ]);
+      assert.equal(brief.suggestedFilename(), "autoposter-reel.json");
+      assert.equal(JSON.parse(readFileSync(await brief.path(), "utf8")).source.caption, editedCaption);
+      assert.equal(enqueues, 0, "exporting a local brief must not enqueue AI generation");
+      cloudReady = true;
+      await page.reload();
+      const startReel = async () => {
+        await studio.locator('option[value="CINEMATIC"]:enabled').waitFor({ state: "attached", timeout: 10_000 });
+        await studio.getByLabel("Come vuoi creare il video?").selectOption("CINEMATIC");
+        await studio.getByLabel("Contenuto di partenza").selectOption(savedVariant.id);
+        const generate = studio.getByRole("button", { name: /Genera Reel/ });
+        const [response] = await Promise.all([
+          page.waitForResponse((response) => response.url() === `${base}/api/render/enqueue`, { timeout: 10_000 }),
+          generate.press("Enter"),
+        ]).catch(async (error) => {
+          throw new Error(`Reel ${engineName} ${viewport.width}: ${enqueues} richieste, ${await studio.innerText()}`, { cause: error });
+        });
+        return response.status();
+      };
+      assert.equal(await startReel(), 503);
+      await studio.getByText("Conferma di avvio non ricevuta.", { exact: false }).waitFor();
+      await page.reload();
+      assert.equal(await startReel(), 202);
+      await studio.getByText("Richiesta già ricevuta.", { exact: false }).waitFor();
+      await page.getByRole("link", { name: "Rivedi e approva", exact: true }).waitFor();
+      await assertNoDocumentOverflow(page, "Reel Studio " + viewport.width);
+      assert.equal(enqueues, 2);
+      assert.deepEqual(blockedWrites, []);
+      if (process.env.UI_QA_SCREENSHOTS === "1") {
+        await page.locator("#reel-studio").screenshot({ path: `qa-artifacts/customer-reel-${viewport.width}.png`, animations: "disabled" });
+        await open(page, "/app/contenuti", "Il tuo piano editoriale");
+        await page.screenshot({path: `qa-artifacts/customer-create-${viewport.width}.png`, animations: "disabled" });
+      }
+      console.log("CUSTOMER_CREATION_JOURNEY_PASS", engineName, viewport.width);
+    } finally { await context.close(); }
+  }
+}
+
 async function verifySocialErrorState(browser) {
   const context = await browser.newContext(contextOptions({ width: 390, height: 844 }));
   const page = await context.newPage();
@@ -781,6 +949,8 @@ try {
     await verifyGoogleAccountLink(browser);
   } else if (process.env.UI_QA_COMMERCIAL_ONLY === "1") {
     await verifyCommercialPreview(browser);
+  } else if (process.env.UI_QA_CREATION_ONLY === "1") {
+    await verifyCustomerCreationJourney(browser);
   } else {
   for (const item of [
     { viewport: { width: 320, height: 720 }, label: "320x720" },

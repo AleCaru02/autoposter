@@ -172,6 +172,7 @@ const route = readFileSync(new URL("../api/render.ts", import.meta.url), "utf8")
 assert.match(route, /maxDuration: 800/);
 assert.match(route, /return res\.status\(202\)\.json\(\{ ok: true, accepted: jobId, hop \}\)/, "a continuation is accepted immediately and worked in waitUntil");
 assert.match(route, /driveRenderJob\(queued\.id, deadlineAt, 0\)/, "enqueue drives the job with in-place retries and hand-off");
+assert.match(route, /const previousJob = await findRequestedReelJob[\s\S]*?created: false[\s\S]*?const cinematic = wantsCinematic \? authorizeCinematicQuote/, "enqueue recovers a confirmed request before rechecking budget or provider readiness");
 assert.match(readFileSync(new URL("../db/migrations/20261115_reel_duration_policy.sql", import.meta.url), "utf8"), /reel_max_seconds - reel_min_seconds >= 5/);
 
 // ---------- 2. Pipeline: correct or block before paid images ----------
@@ -189,7 +190,13 @@ try {
     metered: async (input) => { const result = await input.run(); return { value: result.value, costUsd: result.usage.reduce((sum, event) => sum + (event.costUsd ?? 0), 0) }; },
     generateScript: async (_source, options) => {
       const value = structuredClone(scripts[Math.min(calls.script, scripts.length - 1)]);
-      if (calls.script > 0) assert.match(options.feedback ?? "", /104 parole.*78-103 parole/s, "the corrective request states the measured and the allowed length");
+      if (calls.script > 0) {
+        const words = countWords(narrationText(scripts[0]));
+        assert.match(options.feedback ?? "", new RegExp(`${words} parole.*78-103 parole`, "s"), "the corrective request states the measured and the allowed length");
+        if (validateReelScript(scripts[0], source).includes("REEL_SCRIPT_REPEATED_SHOT")) {
+          assert.match(options.feedback ?? "", /Correggi le inquadrature ripetute/);
+        }
+      }
       calls.script += 1;
       return { value, usage: [{ operation: "REEL_SCRIPT", model: "fake", inputTokens: 1, outputTokens: 1, costUsd: 0.011 }] };
     },
@@ -203,6 +210,15 @@ try {
   const newJob = (id: string): RenderJob => ({ id, profile_id: "22222222-2222-4222-8222-222222222222", source_variant_id: null, step: "SCRIPT", steps_completed: 0, steps_total: 5, attempt_count: 1, max_attempts: 3, claim_token: "44444444-4444-4444-8444-444444444444", artifacts: {}, cost_usd: 0, dry_run: false, duration: { minSeconds: 30, maxSeconds: 35, source: "CONTENT" } });
   const stopBeforeVisuals = { deadlineAt: 1_000_000, reserveMs: { VISUALS: 10_000_000 } };
 
+  // Repeated shots are corrected before buying narrations or clips.
+  {
+    const calls = { script: 0, tts: 0, images: 0, saved: 0, cost: 0 };
+    const job = newJob("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
+    const repeated = { ...shortScript, scenes: shortScript.scenes.map((scene) => ({ ...scene, visualBrief: brief })) };
+    await advanceRenderJob(job, makeDeps([repeated, shortScript], 30, calls), stopBeforeVisuals);
+    assert.deepEqual([calls.script, calls.tts, calls.images], [2, 1, 0], "one storyboard rewrite runs before the voice or visuals");
+    assert.equal(job.artifacts.lengthControl?.scriptAttempts, 2);
+  }
   // Too long → one corrective rewrite → fitted script → voice measured and fitted → stops before images.
   {
     const calls = { script: 0, tts: 0, images: 0, saved: 0, cost: 0 };
@@ -320,10 +336,11 @@ try {
   const sourceRow = [{ id: "s", min_seconds: null, max_seconds: null }];
   const ids = { profileId: "11111111-1111-4111-8111-111111111111", sourceVariantId: "22222222-2222-4222-8222-222222222222", requestedBy: null };
   let inserts = 0;
-  const fakeSql = (active: Array<Record<string, unknown>>, raceWinner: Array<Record<string, unknown>> | null) => {
+  const fakeSql = (active: Array<Record<string, unknown>>, raceWinner: Array<Record<string, unknown>> | null, confirmed: Array<Record<string, unknown>> = []) => {
     let activeCalls = 0;
     return ((strings: TemplateStringsArray) => {
       const text = strings.join("?");
+      if (text.includes("and idempotency_key=")) return Promise.resolve(confirmed);
       if (text.includes("from public.content_variants variant")) return Promise.resolve(sourceRow);
       if (text.includes("count(*)::int")) return Promise.resolve([{ count: 0 }]);
       if (text.includes("false as created")) { activeCalls += 1; return Promise.resolve(activeCalls === 1 ? active : raceWinner ?? []); }
@@ -335,6 +352,11 @@ try {
       throw new Error(`unexpected query: ${text.slice(0, 60)}`);
     }) as unknown as Parameters<typeof enqueueReelJob>[0];
   };
+  const completed = await enqueueReelJob(fakeSql([], null, [{ id: "completed", state: "READY_FOR_REVIEW", created: false }]), {
+    ...ids, requestId: "66666666-6666-4666-8666-666666666666",
+  });
+  assert.deepEqual(completed, { id: "completed", state: "READY_FOR_REVIEW", created: false }, "retry recovers the completed job before the queue limit");
+  assert.equal(inserts, 0);
   const reused = await enqueueReelJob(fakeSql([{ id: "running", state: "RUNNING", created: false }], null), { ...ids, requestId: "33333333-3333-4333-8333-333333333333" });
   assert.deepEqual(reused, { id: "running", state: "RUNNING", created: false }, "second click returns the active job");
   assert.equal(inserts, 0, "no insert while a job for the source is active");
