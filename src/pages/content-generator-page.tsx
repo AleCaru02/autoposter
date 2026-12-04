@@ -271,9 +271,6 @@ export function ContentGeneratorPage() {
       </div>
     </header>
 
-    <div id="manual-content-area" hidden={!showManualComposer}>
-      {showManualComposer && <div className="editorial-manual-composer"><ManualContentComposer key={selectedProfile.id} profileId={selectedProfile.id} profileName={selectedProfile.name} profileType={selectedProfile.profile_type} profiles={profiles} researchMode={overview.settings.researchMode} /></div>}
-    </div>
     {error && <div className="editorial-alert" role="alert"><ShieldCheck size={18}/><p>{error}</p></div>}
     {autopilotNotice && <div className="editorial-alert subtle" role="status"><Globe2 size={18}/><p>{autopilotNotice}</p></div>}
     {settingsSaving && <p className="editorial-saving-status" role="status">Salvataggio preferenze…</p>}
@@ -289,6 +286,10 @@ export function ContentGeneratorPage() {
         {overview.settings.enabled ? <><Pause size={16} /> Metti in pausa</> : <><Play size={16} /> Riattiva</>}
       </button>
     </section>
+
+    <div id="manual-content-area" hidden={!showManualComposer}>
+      {showManualComposer && <div className="editorial-manual-composer"><ManualContentComposer key={selectedProfile.id} profileId={selectedProfile.id} profileName={selectedProfile.name} profileType={selectedProfile.profile_type} profiles={profiles} researchMode={overview.settings.researchMode} /></div>}
+    </div>
 
     <div className="editorial-summary" aria-label="Stato del piano">
       <div><strong>{plan?.items.length ?? 0}</strong><span>Idee nel piano AI</span></div>
