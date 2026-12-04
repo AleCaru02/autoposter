@@ -15,9 +15,13 @@ if (process.env.AUTOP_APPLY_REEL_VOICE_ENTITLEMENTS === "1") {
     const sql = neon(process.env.DATABASE_URL);
     await sql.transaction(commands.map((command) => sql.query(command)));
     const [result] = await sql`
-      select count(*)::int as enabled from public.entitlement_package_capabilities
-      where package_key in ('billing_essenziale','billing_crescita','billing_studio') and package_version=1
-        and capability_key in ('ai.voice.tts','ai.reel.script') and enabled`;
+      select count(*)::int as enabled
+      from public.entitlement_package_capabilities c
+      join public.entitlement_package_capabilities reel using (package_key, package_version)
+      where c.package_key in ('billing_essenziale','billing_crescita','billing_studio') and c.package_version=1
+        and reel.capability_key='video.reel.budget.script'
+        and c.capability_key in ('ai.voice.tts','ai.reel.script') and c.enabled
+        and c.limit_value=reel.limit_value * case when c.capability_key='ai.voice.tts' then 2 else 1 end`;
     if (result?.enabled !== 6) throw new Error("REEL_VOICE_MIGRATION_VERIFICATION_FAILED");
     console.log("REEL_VOICE_ENTITLEMENTS_APPLIED: 6 commercial plan entries verified");
   } catch {
