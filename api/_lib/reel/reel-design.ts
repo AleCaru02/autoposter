@@ -1,6 +1,6 @@
 import { Easing, interpolate } from "remotion";
 import { createRequire } from "node:module";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Resvg } from "@resvg/resvg-wasm";
 import { prepareDeterministicRenderer } from "../deterministic-text-compositor.js";
@@ -104,14 +104,23 @@ export async function renderDesignScene(input: { design: ReelDesign; seconds: nu
   font ??= woffToSfnt(readFileSync(require.resolve("@fontsource/inter/files/inter-latin-700-normal.woff")));
   const fontBuffers = [await font];
   const frames = Math.round(input.seconds * 30);
-  const prefix = join(input.dir, `design-${input.index}`);
-  for (let frame = 0; frame < frames; frame++) {
-    const svg = designFrameSvg(input.design, frame / Math.max(1, frames - 1), input.accent, input.treatment);
-    writeFileSync(`${prefix}-${frame}.png`, new Resvg(svg, { font: { fontBuffers, defaultFontFamily: "Inter", loadSystemFonts: false } }).render().asPng());
+  const frameDir = mkdtempSync(join(input.dir, `design-${input.index}-`));
+  const file = join(input.dir, `design-${input.index}.mp4`);
+  try {
+    for (let frame = 0; frame < frames; frame++) {
+      const svg = designFrameSvg(input.design, frame / Math.max(1, frames - 1), input.accent, input.treatment);
+      const renderer = new Resvg(svg, { font: { fontBuffers, defaultFontFamily: "Inter", loadSystemFonts: false } });
+      try {
+        const image = renderer.render();
+        try { writeFileSync(join(frameDir, `${frame}.png`), image.asPng()); }
+        finally { image.free(); }
+      } finally { renderer.free(); }
+    }
+    const render = await runMediaBinary("ffmpeg", ["-y", "-loglevel", "error", "-framerate", "30", "-i", join(frameDir, "%d.png"),
+      "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-crf", "19", "-pix_fmt", "yuv420p", file], { timeoutMs: 65_000 });
+    if (render.code !== 0) throw new Error("REEL_DESIGN_RENDER_FAILED");
+    return file;
+  } finally {
+    rmSync(frameDir, { recursive: true, force: true });
   }
-  const file = `${prefix}.mp4`;
-  const render = await runMediaBinary("ffmpeg", ["-y", "-loglevel", "error", "-framerate", "30", "-i", `${prefix}-%d.png`,
-    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "19", "-pix_fmt", "yuv420p", file], { timeoutMs: 65_000 });
-  if (render.code !== 0) throw new Error("REEL_DESIGN_RENDER_FAILED");
-  return file;
 }

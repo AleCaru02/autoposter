@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runMediaBinary } from "../api/_lib/reel/media-binaries.js";
@@ -8,7 +8,8 @@ import { authorizeCinematicQuote, cinematicClipPrompt, cinematicClipSeconds, cin
 import { pollWavespeedShot, submitWavespeedShot, WAVESPEED_BRAND_MODEL, wavespeedVisualCapUsd } from "../api/_lib/reel/wavespeed-video.js";
 import { REALTIME_NARRATION_MODEL } from "../api/_lib/reel/openai-realtime-voice.js";
 import { brandReelTreatment } from "../api/_lib/reel/reel-art-direction.js";
-import { designFrameSvg } from "../api/_lib/reel/reel-design.js";
+import { designFrameSvg, renderDesignScene } from "../api/_lib/reel/reel-design.js";
+import { probeReel } from "../api/_lib/reel/reel-probe.js";
 
 const budgetConfig = cinematicConfig({ REEL_CINEMATIC_PROVIDER: "WAVESPEED", WAVESPEED_API_KEY: "test-key" });
 assert.match(cinematicClipPrompt("Mostra il percorso.", undefined, true, undefined, [], "DIAGRAM"), /vector-style motion graphics/);
@@ -123,6 +124,11 @@ assert.deepEqual(classifyRenderError("OPENAI_REEL_SCRIPT_HTTP_403"), { state: "F
 // --- Pipeline with fake providers and the real FFmpeg renderer ---
 const dir = mkdtempSync(join(tmpdir(), "reel-pipeline-test-"));
 try {
+  const initialRss = process.memoryUsage.rss();
+  const designVideo = await renderDesignScene({ design, dir, index: 0, seconds: 3 });
+  assert.ok(process.memoryUsage.rss() - initialRss < 256 * 1024 * 1024, "90 HD frames release their WASM allocations");
+  assert.deepEqual(readdirSync(dir), ["design-0.mp4"], "frame files are removed after the scene is encoded");
+  assert.equal((await probeReel(designVideo)).durationSeconds, 3);
   const blobs = new Map<string, Uint8Array>();
   const scenePath = join(dir, "scene.png");
   assert.equal((await runMediaBinary("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1440x2560:rate=1", "-frames:v", "1", scenePath], { timeoutMs: 30_000 })).code, 0);

@@ -163,6 +163,16 @@ export async function requeueDeniedReelVoice(sql: Sql, profileId: string, jobId:
   return rows[0];
 }
 
+export async function requeueExpiredDesignRender(sql: Sql, profileId: string, jobId: string) {
+  await sql`
+    update public.render_jobs
+    set state='QUEUED', claim_token=null, lease_expires_at=null, next_attempt_at=clock_timestamp(),
+        last_error_code=null, last_error_message=null, updated_at=clock_timestamp()
+    where id=${jobId}::uuid and profile_id=${profileId}::uuid and state='RUNNING' and step='RENDER'
+      and input->>'designMode' in ('OPENAI','COMPARE') and lease_expires_at < clock_timestamp()
+      and attempt_count < max_attempts`;
+}
+
 export async function requeueInterruptedReelClips(sql: Sql, profileId: string, jobId: string) {
   const rows = await sql`
     update public.render_jobs job
@@ -280,6 +290,8 @@ export async function listRenderJobs(sql: Sql, profileId: string) {
     select job.id::text, job.state, job.step, job.steps_completed, job.steps_total, job.attempt_count, job.max_attempts,
            job.last_error_code, job.last_error_message, job.cost_usd::float8 as cost_usd, job.created_at, job.updated_at, job.completed_at,
            job.source_variant_id::text, job.output_variant_id::text, coalesce((job.input->>'dryRun')::boolean,false) as dry_run, job.kind, (job.input ? 'cinematic') as cinematic, job.input->>'designMode' as design_mode,
+           (job.state='RUNNING' and job.step='RENDER' and job.input->>'designMode' in ('OPENAI','COMPARE')
+             and job.lease_expires_at < clock_timestamp() and job.attempt_count < job.max_attempts) as render_lease_expired,
            (job.artifacts ? 'voiceTimingRetry' or job.attempt_count >= job.max_attempts) as voice_timing_retry_exhausted,
            (case when job.last_error_code='REEL_CINEMATIC_MEDIA_HOST_UNTRUSTED' then job.artifacts ? 'clipHostRetry'
              else job.artifacts ? 'clipThrottleRetryIndex' end) as clip_retry_exhausted,
