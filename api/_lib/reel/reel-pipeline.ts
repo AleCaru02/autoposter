@@ -15,9 +15,9 @@ import { REEL_HEIGHT, REEL_WIDTH } from "./reel-captions.js";
 import { renderMotionFrames, validMotionDirection, type ReelMotionOverlay } from "./reel-motion.js";
 import { loudnessQa, longestNarrationPause, measureLoudness, narrationMixFilter, REEL_NARRATION_FILTER, probeAudioSeconds, probeReel, reelTechnicalQa, type LoudnessMeasure, type ReelProbe } from "./reel-probe.js";
 import { SARA_NARRATION_MODEL, SARA_NARRATION_VOICE } from "./sara-tts.js";
-import { REALTIME_NARRATION_MODEL } from "./openai-realtime-voice.js";
+import { ITALIAN_NARRATION_MODEL, ITALIAN_NARRATION_VOICE, ITALIAN_VOICE_RESERVE_USD, REALTIME_NARRATION_MODEL } from "./openai-realtime-voice.js";
 import { estimateTtsCostUsd, REEL_TTS_MODEL, REEL_TTS_VOICE, TTS_COST_BASIS, TTS_RATES } from "./openai-tts.js";
-import { DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION, DESIGN_VOICE_TRIAL_CAP_USD, renderDesignScene, SARA_CLOUD_MODEL, SARA_CLOUD_VOICE, type DesignNarrator } from "./reel-design.js";
+import { DESIGN_ITALIAN_DURATION, DESIGN_ITALIAN_REEL_CAP_USD, DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION, DESIGN_VOICE_TRIAL_CAP_USD, renderDesignScene, SARA_CLOUD_MODEL, SARA_CLOUD_VOICE, type DesignNarrator } from "./reel-design.js";
 import { VOICE_COMPARISON_RESERVE_USD, type VoiceAssessment } from "./reel-voice-comparison.js";
 import { countWords, DEFAULT_REEL_DURATION, planVoiceFit, REEL_DURATION_BOUNDS, REEL_MAX_VOICE_PAUSE_SECONDS, REEL_TAIL_SECONDS, scriptTargets, type ReelDurationPolicy } from "./reel-duration.js";
 
@@ -46,6 +46,7 @@ export type ReelVoiceArtifact = StoredArtifact & {
 export function isSupportedReelVoice(narration: Pick<ReelVoiceArtifact, "model" | "voice" | "blocked"> | undefined, designed = false) {
   if (!narration || narration.blocked) return false;
   return (designed && ((narration.model === REEL_TTS_MODEL && narration.voice === REEL_TTS_VOICE) ||
+    (narration.model === ITALIAN_NARRATION_MODEL && narration.voice === ITALIAN_NARRATION_VOICE) ||
     (narration.model === SARA_CLOUD_MODEL && narration.voice === SARA_CLOUD_VOICE))) ||
     (narration.model === SARA_NARRATION_MODEL && narration.voice === SARA_NARRATION_VOICE) ||
     (narration.model === REALTIME_NARRATION_MODEL && narration.voice === "marin");
@@ -149,8 +150,13 @@ export function assertWithinJobCap(job: RenderJob, projectedRemainingUsd: number
   }
 }
 
-export function jobDurationPolicy(job: Pick<RenderJob, "duration" | "cinematic" | "designMode">): ReelDurationPolicy {
-  return job.designMode ? DESIGN_REEL_DURATION : job.cinematic?.fixedDurationSeconds ? WAVESPEED_VOICE_POLICY : job.duration ?? { ...DEFAULT_REEL_DURATION };
+export function jobDurationPolicy(job: Pick<RenderJob, "duration" | "cinematic" | "designMode" | "designNarrator">): ReelDurationPolicy {
+  if (job.designMode) return job.designNarrator === "ITALIAN" ? DESIGN_ITALIAN_DURATION : DESIGN_REEL_DURATION;
+  return job.cinematic?.fixedDurationSeconds ? WAVESPEED_VOICE_POLICY : job.duration ?? { ...DEFAULT_REEL_DURATION };
+}
+
+function fixedReelDuration(job: RenderJob) {
+  return job.designMode && job.designNarrator !== "ITALIAN" ? DESIGN_REEL_DURATION.maxSeconds : job.cinematic?.fixedDurationSeconds;
 }
 
 export function narrationPauseMessage(seconds: number) {
@@ -202,14 +208,15 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
   const policy = jobDurationPolicy(job);
   const targets = scriptTargets(policy);
   const exactScenes = job.designMode ? 5 : job.cinematic?.provider === "WAVESPEED" ? WAVESPEED_SHOT_COUNT : undefined;
-  const worstRest = visualCostReserve(job, targets.maxScenes, policy) + REEL_COST_RESERVE_USD.voice;
+  const italianDirection = job.designNarrator === "ITALIAN";
+  const worstRest = visualCostReserve(job, targets.maxScenes, policy) + (italianDirection ? ITALIAN_VOICE_RESERVE_USD + VOICE_COMPARISON_RESERVE_USD : REEL_COST_RESERVE_USD.voice);
   // Worst case includes one corrective rewrite of the script.
   assertWithinJobCap(job, 2 * REEL_COST_RESERVE_USD.script + worstRest, capUsd);
   const request = (idempotencyKey: string, feedback: string | null) => deps.metered({
     capability: exactScenes && !feedback ? "video.reel.budget.script" : "ai.reel.script",
     idempotencyKey,
     estimatedUsd: REEL_COST_RESERVE_USD.script,
-    run: () => deps.generateScript(context.source, { policy, feedback, cinematic: Boolean(job.cinematic), designed: Boolean(job.designMode), exactScenes, fixedDurationSeconds: job.designMode ? 30 : job.cinematic?.fixedDurationSeconds }),
+    run: () => deps.generateScript(context.source, { policy, feedback, cinematic: Boolean(job.cinematic), designed: Boolean(job.designMode), exactScenes, italianDirection, fixedDurationSeconds: fixedReelDuration(job) }),
     encode: (script) => ({ script }),
     decode: (cached) => cached.script as ReelScript,
   });
@@ -229,7 +236,8 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
     const fixMotion = errors.includes("REEL_SCRIPT_MOTION_MISSING") ? " In almeno due scene indica una reazione grafica valida con le posizioni del gesto e l'istante in cui avviene." : "";
     const fixVisuals = errors.some((code) => code === "REEL_SCRIPT_REPEATED_SHOT" || code === "REEL_SCRIPT_VISUAL_BRIEF_WEAK")
       ? " Correggi le inquadrature ripetute o generiche. Fai avanzare un gesto, mostra una prova da vicino o cambia lo stato di un oggetto. Mantieni la stessa ambientazione e palette." : "";
-    const feedback = `La versione precedente aveva ${words} parole e ${script.scenes.length} scene. Riscrivila con ${targets.minWords}-${targets.maxWords} parole totali di voiceover e ${sceneCount}, mantenendo hook, messaggio e call to action.${fixMotion}${fixVisuals}`;
+    const wordRange = italianDirection ? "70-75" : `${targets.minWords}-${targets.maxWords}`;
+    const feedback = `La versione precedente aveva ${words} parole e ${script.scenes.length} scene. Riscrivila con ${wordRange} parole totali di voiceover e ${sceneCount}, mantenendo hook, messaggio e call to action.${fixMotion}${fixVisuals}`;
     const second = await request(`reel-script:v1:${job.id}:fix1`, feedback);
     cost += second.costUsd;
     script = second.value;
@@ -278,7 +286,7 @@ export async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelCont
   if (existing) return { artifacts: job.artifacts, cost: 0 }; // resume: already paid and persisted
   if (job.voiceTrial && job.artifacts.voiceTimingSource) return fitSavedRealtimeVoice(job, deps, job.artifacts.voiceTimingSource);
   const narrator = job.voiceTrial ? "REALTIME" : job.designNarrator;
-  const voiceReserve = narrator === "SARA" ? 0 : REEL_COST_RESERVE_USD.voice;
+  const voiceReserve = narrator === "SARA" ? 0 : narrator === "ITALIAN" ? ITALIAN_VOICE_RESERVE_USD : REEL_COST_RESERVE_USD.voice;
   assertWithinJobCap(job, voiceReserve + (job.kind === "REEL_AVATAR" ? 0 : visualCostReserve(job, script.scenes.length, policy)), capUsd);
   const text = narrationText(script);
   const prepareVoice = async () => {
@@ -291,13 +299,13 @@ export async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelCont
       const rawPath = join(dir, spoken.value.mimeType === "audio/wav" ? "voice-raw.wav" : "voice-raw.mp3");
       writeFileSync(rawPath, spoken.value.audio);
       const rawSeconds = await probeAudioSeconds(rawPath);
-      const fixedDuration = job.designMode ? 30 : job.cinematic?.fixedDurationSeconds;
+      const fixedDuration = fixedReelDuration(job);
       let fit = planVoiceFit(rawSeconds, policy, fixedDuration);
       let measuredPath = rawPath;
       let audio = spoken.value.audio;
       let mimeType: string = spoken.value.mimeType ?? "audio/mpeg";
       let seconds = rawSeconds;
-      if (narrator === "REALTIME" && spoken.value.matchedScript !== false && fit.action === "BLOCK" && fit.code === "REEL_VOICE_TOO_LONG") {
+      if ((narrator === "REALTIME" || narrator === "ITALIAN") && spoken.value.matchedScript !== false && fit.action === "BLOCK" && fit.code === "REEL_VOICE_TOO_LONG") {
         const compact = join(dir, "compact.wav");
         const compactSeconds = await compactRealtimePauses(rawPath, compact).then(() => probeAudioSeconds(compact)).catch(() => null);
         const compactFit = compactSeconds === null ? fit : planVoiceFit(compactSeconds, policy, fixedDuration);
@@ -374,10 +382,28 @@ async function runVisuals(job: RenderJob, deps: ReelDeps, context: ReelContext, 
   return { artifacts: { ...job.artifacts, scenes: scenes.sort((a, b) => a.index - b.index) }, cost: 0 };
 }
 
-async function prepareReelDesign(job: RenderJob, deps: ReelDeps, capUsd: number) {
-  const { script, saraSample } = job.artifacts;
+async function saveSaraComparison(job: RenderJob, deps: ReelDeps) {
+  const script = job.artifacts.script;
   if (!script) throw new ReelPipelineError("REEL_SCRIPT_MISSING", false);
-  if (job.voiceTrial && saraSample && job.artifacts.voice && deps.assessVoices) {
+  if (!deps.synthesizeSaraSample) throw new ReelPipelineError("REEL_SARA_CLOUD_NOT_CONFIGURED", false);
+  const dir = mkdtempSync(join(tmpdir(), "reel-sara-"));
+  try {
+    const raw = join(dir, "sara.wav");
+    const output = join(dir, "sara.mp3");
+    writeFileSync(raw, await deps.synthesizeSaraSample(script.scenes.map((scene) => scene.voiceover)));
+    const loudness = narrationMixFilter(await measureLoudness(raw, REEL_NARRATION_FILTER));
+    const result = await runMediaBinary("ffmpeg", ["-y", "-loglevel", "error", "-i", raw, "-af", loudness,
+      "-ar", "48000", "-b:a", "128k", output], { timeoutMs: 25_000 });
+    if (result.code !== 0) throw new ReelPipelineError("REEL_SARA_CLOUD_AUDIO", false);
+    return await deps.store(job, "sara-comparison.mp3", readFileSync(output), "audio/mpeg");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+async function prepareReelDesign(job: RenderJob, deps: ReelDeps, capUsd: number) {
+  if (job.designMode !== "COMPARE") return { artifacts: job.artifacts, cost: 0 };
+  const saraSample = job.artifacts.saraSample ?? await saveSaraComparison(job, deps);
+  const artifacts = { ...job.artifacts, saraSample };
+  if ((job.voiceTrial || job.designNarrator === "ITALIAN") && job.artifacts.voice && deps.assessVoices) {
     const voice = job.artifacts.voice;
     const assess = deps.assessVoices;
     const dir = mkdtempSync(join(tmpdir(), "reel-voice-compare-"));
@@ -396,27 +422,14 @@ async function prepareReelDesign(job: RenderJob, deps: ReelDeps, capUsd: number)
         run: () => assess(readFileSync(normalized), sara), encode: (voiceAssessment) => ({ voiceAssessment }),
         decode: (cached) => cached.voiceAssessment as VoiceAssessment,
       });
-      return { artifacts: { ...job.artifacts, voiceAssessment: verdict.value }, cost: verdict.costUsd };
+      return { artifacts: { ...artifacts, voiceAssessment: verdict.value }, cost: verdict.costUsd };
     } catch (reason) {
       console.warn("reel-voice-assessment-unavailable", { code: reason instanceof Error ? reason.message.split(":")[0] : "UNKNOWN" });
       const voiceAssessment: VoiceAssessment = { winner: "INCONCLUSIVE", note: "Il confronto automatico non è disponibile. Puoi ascoltare entrambe le tracce.", costUsd: null };
-      return { artifacts: { ...job.artifacts, voiceAssessment }, cost: 0 };
+      return { artifacts: { ...artifacts, voiceAssessment }, cost: 0 };
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
-  if (job.designMode !== "COMPARE" || saraSample) return { artifacts: job.artifacts, cost: 0 };
-  if (!deps.synthesizeSaraSample) throw new ReelPipelineError("REEL_SARA_CLOUD_NOT_CONFIGURED", false);
-  const dir = mkdtempSync(join(tmpdir(), "reel-sara-"));
-  try {
-    const raw = join(dir, "sara.wav");
-    const output = join(dir, "sara.mp3");
-    writeFileSync(raw, await deps.synthesizeSaraSample(script.scenes.map((scene) => scene.voiceover)));
-    const loudness = narrationMixFilter(await measureLoudness(raw, REEL_NARRATION_FILTER));
-    const result = await runMediaBinary("ffmpeg", ["-y", "-loglevel", "error", "-i", raw, "-af", loudness,
-      "-ar", "48000", "-b:a", "128k", output], { timeoutMs: 25_000 });
-    if (result.code !== 0) throw new ReelPipelineError("REEL_SARA_CLOUD_AUDIO", false);
-    const sample = await deps.store(job, "sara-comparison.mp3", readFileSync(output), "audio/mpeg");
-    return { artifacts: { ...job.artifacts, saraSample: sample }, cost: 0 };
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  return { artifacts, cost: 0 };
 }
 
 async function runCinematicVisuals(job: RenderJob, deps: ReelDeps, context: ReelContext, capUsd: number, deadlineAt: number) {
@@ -492,7 +505,7 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
   const dir = mkdtempSync(join(tmpdir(), "reel-render-"));
   try {
     const tail = voice.tailSeconds ?? REEL_TAIL_SECONDS;
-    const total = job.designMode ? 30 : job.cinematic?.fixedDurationSeconds ?? voice.seconds + tail;
+    const total = fixedReelDuration(job) ?? voice.seconds + tail;
     const durations = job.cinematic?.provider === "WAVESPEED"
       ? script.scenes.map((_, index) => job.cinematic?.videoModel ? total / WAVESPEED_SHOT_COUNT : total * (index === 0 ? 0.2 : 0.16))
       : sceneDurations(script, voice.seconds, tail);
@@ -501,7 +514,7 @@ async function runRender(job: RenderJob, deps: ReelDeps, context: ReelContext) {
       let frames = 0;
       for (const [index, duration] of durations.entries()) {
         cut += duration;
-        const next = index === durations.length - 1 ? 30 * REEL_FPS : Math.round(cut * REEL_FPS);
+        const next = Math.round((index === durations.length - 1 ? total : cut) * REEL_FPS);
         durations[index] = (next - frames) / REEL_FPS;
         frames = next;
       }
@@ -630,7 +643,7 @@ export function reelQaErrors(artifacts: ReelArtifacts, policy: ReelDurationPolic
 
 function runQa(job: RenderJob) {
   if (!job.artifacts.video) throw new ReelPipelineError("REEL_VIDEO_MISSING", false);
-  const errors = reelQaErrors(job.artifacts, jobDurationPolicy(job), job.designMode ? 30 : job.cinematic?.fixedDurationSeconds);
+  const errors = reelQaErrors(job.artifacts, jobDurationPolicy(job), fixedReelDuration(job));
   if (errors.length) throw new ReelPipelineError("REEL_TECHNICAL_QA_FAILED", false, errors.join(","));
   return { artifacts: { ...job.artifacts, qa: { technical: "PASS" as const, errors } }, cost: 0 };
 }
@@ -641,7 +654,7 @@ export type AdvanceResult =
 
 /** Runs steps until done or until the deadline would be exceeded by the next heavy step. */
 export async function advanceRenderJob(job: RenderJob, deps: ReelDeps, options: { deadlineAt: number; reserveMs?: Partial<Record<ReelStep, number>>; maxCostUsd?: number }): Promise<AdvanceResult> {
-  const capUsd = job.voiceTrial ? DESIGN_VOICE_TRIAL_CAP_USD : job.designMode ? DESIGN_REEL_CAP_USD : job.cinematic?.capUsd ?? options.maxCostUsd ?? DEFAULT_REEL_JOB_MAX_COST_USD;
+  const capUsd = job.voiceTrial ? DESIGN_VOICE_TRIAL_CAP_USD : job.designNarrator === "ITALIAN" ? DESIGN_ITALIAN_REEL_CAP_USD : job.designMode ? DESIGN_REEL_CAP_USD : job.cinematic?.capUsd ?? options.maxCostUsd ?? DEFAULT_REEL_JOB_MAX_COST_USD;
   const reserve: Record<ReelStep, number> = { SCRIPT: 60_000, VOICE: 45_000, VISUALS: job.designMode === "COMPARE" ? 220_000 : 90_000,
     AVATAR: 0, RENDER: job.designMode ? 275_000 : 150_000, QA: 10_000, DONE: 0, ...(options.reserveMs ?? {}) };
   if (job.kind === "REEL_FACELESS" && !job.dry_run && !job.cinematic && !job.designMode)

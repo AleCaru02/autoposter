@@ -48,7 +48,7 @@ export function ReelVariantPreview({ profileId, contentId, videoAssetId, posterU
       }} />
     <figcaption>Reel 9:16 · MP4 H.264/AAC con sottotitoli{videoUrl.startsWith("private:") ? " · archivio privato" : ""}</figcaption>
     {comparison && <div>
-      <p>Voce del video · {comparison.model === "gpt-realtime-2.1-mini" ? "OpenAI Realtime 2.1 mini" : comparison.model === "kokoro-82m-v1.0" ? "Sara" : "OpenAI"}{comparison.cost !== null ? ` · costo API registrato ${comparison.cost.toLocaleString("it-IT", { minimumFractionDigits: 4, maximumFractionDigits: 4 })} USD` : ""}</p>
+      <p>Voce del video · {comparison.model === "gpt-realtime-2.1" ? "Cedar · OpenAI Realtime 2.1" : comparison.model === "gpt-realtime-2.1-mini" ? "OpenAI Realtime 2.1 mini" : comparison.model === "kokoro-82m-v1.0" ? "Sara" : "OpenAI"}{comparison.cost !== null ? ` · costo API registrato ${comparison.cost.toLocaleString("it-IT", { minimumFractionDigits: 4, maximumFractionDigits: 4 })} USD` : ""}</p>
       {comparison.saraUrl && <label>Sara · stesso copione
         <audio controls preload="metadata" src={comparison.saraUrl} style={{ display: "block", maxWidth: "100%" }}/>
       </label>}

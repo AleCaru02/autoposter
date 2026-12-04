@@ -263,6 +263,10 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
       },
     } : undefined,
     async synthesizeDesign(text, tone, policy, previousSeconds, narrator) {
+      if (narrator === "ITALIAN") {
+        const targetSeconds = previousSeconds && previousSeconds < 28 ? policy.minSeconds + 3 : policy.minSeconds + 1;
+        return realtimeVoice({ apiKey, text, tone, targetSeconds, italianDirection: true });
+      }
       if (narrator === "REALTIME") {
         const targetSeconds = policy.maxSeconds - 1;
         return realtimeVoice({ apiKey, text, tone, targetSeconds });

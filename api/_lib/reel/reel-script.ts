@@ -197,7 +197,7 @@ export function validateReelScript(script: ReelScript, source: ReelSource, polic
   return errors;
 }
 
-export type ScriptRequestOptions = { policy?: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">; feedback?: string | null; cinematic?: boolean; designed?: boolean; exactScenes?: number; fixedDurationSeconds?: number };
+export type ScriptRequestOptions = { policy?: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">; feedback?: string | null; cinematic?: boolean; designed?: boolean; exactScenes?: number; fixedDurationSeconds?: number; italianDirection?: boolean };
 
 /** Length instructions sent to the model; the same numbers are enforced by validateReelScript. */
 export function scriptLengthInstructions(policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">, exactScenes?: number) {
@@ -215,12 +215,12 @@ export function buildReelScriptPrompt(input: { source: ReelSource } & ScriptRequ
       "Apri con un gesto, una domanda precisa o una situazione riconoscibile nei primi due secondi. Adatta il contenuto sorgente in un racconto con una svolta e una conclusione. Ogni voiceover è uno o due periodi brevi, scritti per essere detti a una persona.",
       "Rispetta tema, obiettivo, pilastro, taglio e intento editoriali del contenuto di partenza. Conserva la CTA editoriale esatta nel campo cta quando è indicata; se è una stringa vuota chiudi senza invito all'azione. Non sostituire l'argomento con un altro per inserire il marchio.",
       "Usa il nome del profilo nella sua forma esatta soltanto se pertinente al racconto. Non inventare nomi, clienti, loghi o persone che rappresentino il profilo. Applica la palette e lo stile del profilo quando il soggetto lo permette, con accenti leggibili nei dettagli e nel montaggio.",
-      scriptLengthInstructions(policy, input.exactScenes),
+      input.italianDirection ? "Scrivi da 70 a 75 parole di voce complessive in esattamente cinque scene. Usa periodi brevi, con parole italiane comuni. Scrivi in lettere eventuali numeri, evitando sigle e parole inglesi nel parlato. Conserva il significato della fonte." : scriptLengthInstructions(policy, input.exactScenes),
       input.fixedDurationSeconds ? `Il montaggio dura esattamente ${input.fixedDurationSeconds} secondi. Punta a una lettura naturale che lasci meno di un secondo al finale. Lascia il finale per un invito breve, accompagnato da un'azione che continua durante la pausa.` : "",
       input.designed ? [
         `Il Brand Kit fissa la regia per questa attività: ${REEL_VISUAL_DIRECTION[treatment].planning}`,
         "Regia per animazione vettoriale 9:16. design.title è il titolo in scena, massimo 42 caratteri. design.tiles contiene da 1 a 3 elementi che appariranno in sequenza mentre la voce li nomina. Ogni label è lunga al massimo 24 caratteri e descrive l'oggetto, l'azione o il passaggio concreto. Alterna un oggetto in primo piano e sequenze di azioni. visualBrief descrive cosa si muove e cosa deve risultare chiaro. accentWord è una singola parola pronunciata, oppure null.",
-        "Scrivi circa 70–77 parole totali, senza puntini di sospensione. Usa italianismi chiari al posto di sigle e parole inglesi quando non sono nomi di prodotto.",
+        input.italianDirection ? "Evita i puntini di sospensione. Una pausa breve può arrivare quando il gesto cambia, senza spezzare un concetto." : "Scrivi circa 70–77 parole totali, senza puntini di sospensione. Usa italianismi chiari al posto di sigle e parole inglesi quando non sono nomi di prodotto.",
       ].join("\n") : "",
       "Se la fonte è lunga, seleziona i punti più utili invece di comprimerli tutti: meglio meno concetti detti bene.",
       "Costruisci la progressione del montaggio con apertura, prova visiva e conseguenza. Ogni scena mostra un'informazione nuova. Mantieni gli elementi ricorrenti e fai avanzare gesto, inquadratura o stato dell'oggetto. Quando la voce spiega una scelta, il fotogramma mostra il dettaglio che la giustifica.",

@@ -25,7 +25,7 @@ import { authorizeCinematicQuote, cinematicCapability, cinematicConfig, cinemati
 import { normalizeDurationPolicy, resolveDurationPolicy } from "./_lib/reel/reel-duration.js";
 import { EntitlementUsageService } from "./_lib/entitlement-usage.js";
 import { ActivityBudgetEngine } from "./_lib/activity-budget.js";
-import { DEFAULT_DESIGN_NARRATOR, DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION, DESIGN_VOICE_TRIAL_CAP_USD } from "./_lib/reel/reel-design.js";
+import { DEFAULT_DESIGN_NARRATOR, DESIGN_ITALIAN_DURATION, DESIGN_ITALIAN_REEL_CAP_USD, DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION, DESIGN_VOICE_TRIAL_CAP_USD } from "./_lib/reel/reel-design.js";
 
 // Pro + Fluid compute: one invocation can finish a whole Reel (script, voice, 6 stills, render).
 export const config = { maxDuration: 800 };
@@ -310,7 +310,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const cinematicUnavailable = !cinematic ? "PROVIDER" : clips?.reason === "ENTITLEMENT_DISABLED" || scripts?.reason === "ENTITLEMENT_DISABLED" ? "PLAN"
         : !clips?.allowed || (scripts && !scripts.allowed) ? "MONTHLY_LIMIT" : Object.keys(cinematicQuotes).length ? null : "QUOTE";
       return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed(), cinematicQuotes, cinematicProvider: provider, cinematicUnavailable,
-        designNarrator: DEFAULT_DESIGN_NARRATOR, designRealtimeAvailable: designVoice.allowed,
+        designNarrator: DEFAULT_DESIGN_NARRATOR, designRealtimeAvailable: designVoice.allowed, designComparisonQuote: DESIGN_ITALIAN_REEL_CAP_USD,
         designQuote: readiness.ready && designScript.allowed && (DEFAULT_DESIGN_NARRATOR === "SARA" || designVoice.allowed) ? DESIGN_REEL_CAP_USD : null }, jobs });
     }
 
@@ -393,7 +393,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (wantsCinematic && process.env.REEL_ALLOW_GENERATIVE_VIDEO !== "true")
         return res.status(409).json({ error: "REEL_CINEMATIC_CAPABILITY_UNAVAILABLE" });
       if (designMode) {
-        if (req.body?.approvedMaxCostUsd !== DESIGN_REEL_CAP_USD)
+        const approvedCap = designMode === "COMPARE" ? DESIGN_ITALIAN_REEL_CAP_USD : DESIGN_REEL_CAP_USD;
+        if (req.body?.approvedMaxCostUsd !== approvedCap)
           return res.status(409).json({ error: "REEL_CINEMATIC_BUDGET_NOT_APPROVED" });
         const entitlement = new EntitlementUsageService(databaseUrl);
         const [script, voice] = await Promise.all([
@@ -402,7 +403,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const needsPaidVoice = designMode === "COMPARE" || DEFAULT_DESIGN_NARRATOR !== "SARA";
         if (!script.allowed || (needsPaidVoice && !voice.allowed)) return res.status(409).json({ error: "CAPABILITY_REEL_MONTHLY_LIMIT" });
         const funding = await new ActivityBudgetEngine(databaseUrl).preflight({
-          profileId, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: DESIGN_REEL_CAP_USD, costBucket: "OTHER_AI",
+          profileId, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: approvedCap, costBucket: "OTHER_AI",
         });
         if (!funding.allowed) return res.status(409).json({ error: funding.reason ?? "AI_BUDGET_HARD_STOP" });
       }
@@ -423,7 +424,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const blocked = await avatarEnqueueBlock(sql, profileId, dryRun);
         if (blocked) return res.status(409).json({ error: blocked });
       }
-      const duration = designMode ? DESIGN_REEL_DURATION : cinematic?.fixedDurationSeconds ? WAVESPEED_VOICE_POLICY : req.body?.duration ?? undefined;
+      const duration = designMode === "COMPARE" ? DESIGN_ITALIAN_DURATION : designMode ? DESIGN_REEL_DURATION : cinematic?.fixedDurationSeconds ? WAVESPEED_VOICE_POLICY : req.body?.duration ?? undefined;
       const queued = await enqueueReelJob(sql, { ...reelRequest, requestedBy: access.ownerId, duration, cinematic, designMode });
       if (queued.created) startReelJob(queued.id);
       return res.status(202).json({ jobId: queued.id, state: queued.state, created: queued.created });
