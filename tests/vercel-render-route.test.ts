@@ -34,6 +34,8 @@ assert.equal(r.headers["cache-control"], "no-store");
 
 r = await call({ method: "POST", path: "enqueue", body: { profileId: "11111111-1111-4111-8111-111111111111" } });
 assert.equal(r.status, 401, "enqueue requires a user session");
+r = await call({ method: "POST", path: "resume", body: { profileId: "11111111-1111-4111-8111-111111111111" } });
+assert.equal(r.status, 401, "resuming an existing Reel requires a user session");
 r = await call({ method: "GET", path: "local-brief", query: { profileId: "11111111-1111-4111-8111-111111111111" } });
 assert.equal(r.status, 401, "the local brief with the profile brand requires authentication");
 r = await call({ method: "GET", path: "status", headers: { authorization: "Bearer token" }, query: { profileId: "not-a-uuid" } });
@@ -51,6 +53,8 @@ assert.ok(fn.includeFiles.length <= 256, "Vercel rejects includeFiles longer tha
 const source = readFileSync(new URL("../api/render.ts", import.meta.url), "utf8");
 assert.match(source, /authorizedUser\(token, profileId\)/, "every user route checks profile ownership through the RLS-scoped Data API");
 assert.match(source, /waitUntil\(/, "rendering continues after the 202 response");
+assert.match(source, /where id=\$\{jobId\}::uuid and profile_id=\$\{profileId\}::uuid and state='QUEUED'/, "only the requested activity's queued job can be resumed");
+assert.match(source, /target \? await claimRenderJob\(sql, target\) : \(await claimDueRenderJobs/, "a targeted invocation cannot pick up a different job");
 assert.doesNotMatch(source, /processDuePublications|publishVariant|SAFE_MODE/, "the render route never publishes");
 console.log("PASS vercel render route: fail-closed (flag, cron secret, sessione), nessuna pubblicazione, bundle con FFmpeg/font.");
 
