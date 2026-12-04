@@ -25,6 +25,7 @@ import { authorizeCinematicQuote, cinematicCapability, cinematicConfig, cinemati
 import { normalizeDurationPolicy, resolveDurationPolicy } from "./_lib/reel/reel-duration.js";
 import { EntitlementUsageService } from "./_lib/entitlement-usage.js";
 import { ActivityBudgetEngine } from "./_lib/activity-budget.js";
+import { DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION } from "./_lib/reel/reel-design.js";
 
 // Pro + Fluid compute: one invocation can finish a whole Reel (script, voice, 6 stills, render).
 export const config = { maxDuration: 800 };
@@ -293,11 +294,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (req.method !== "GET") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
       if (!process.env.DATABASE_URL) return res.status(200).json({ engine: { ready: false, missing: readiness.missing }, jobs: [] });
       const jobs = await listRenderJobs(neon(process.env.DATABASE_URL), profileId);
-      const cinematic = cinematicConfig(process.env);
+      const cinematic = process.env.REEL_ALLOW_GENERATIVE_VIDEO === "true" ? cinematicConfig(process.env) : null;
       const provider = cinematic && "provider" in cinematic ? cinematic.provider : undefined;
       const entitlement = new EntitlementUsageService(process.env.DATABASE_URL);
       const clips = cinematic ? await entitlement.canUseCapability(profileId, cinematicCapability(provider), provider ? cinematicShotCount(WAVESPEED_VOICE_POLICY, provider) : 1) : null;
       const scripts = provider === "WAVESPEED" ? await entitlement.canUseCapability(profileId, "video.reel.budget.script") : null;
+      const [designScript, designVoice] = await Promise.all([
+        entitlement.canUseCapability(profileId, "video.reel.budget.script"), entitlement.canUseCapability(profileId, "ai.voice.tts"),
+      ]);
       const durations = provider === "WAVESPEED" ? [[WAVESPEED_VOICE_POLICY.minSeconds, WAVESPEED_VOICE_POLICY.maxSeconds]] : [[30, 40], [40, 50], [30, 60]];
       const cinematicQuotes = cinematic && clips?.allowed && (!scripts || scripts.allowed) ? Object.fromEntries(durations.flatMap(([minSeconds, maxSeconds]) => {
         const cap = cinematicMaxUsd({ minSeconds, maxSeconds, source: "CONTENT" }, cinematic.rateUsd, provider);
@@ -305,7 +309,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       })) : {};
       const cinematicUnavailable = !cinematic ? "PROVIDER" : clips?.reason === "ENTITLEMENT_DISABLED" || scripts?.reason === "ENTITLEMENT_DISABLED" ? "PLAN"
         : !clips?.allowed || (scripts && !scripts.allowed) ? "MONTHLY_LIMIT" : Object.keys(cinematicQuotes).length ? null : "QUOTE";
-      return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed(), cinematicQuotes, cinematicProvider: provider, cinematicUnavailable }, jobs });
+      return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed(), cinematicQuotes, cinematicProvider: provider, cinematicUnavailable,
+        designQuote: readiness.ready && designScript.allowed && designVoice.allowed ? DESIGN_REEL_CAP_USD : null }, jobs });
     }
 
     if (path === "resume") {
@@ -347,13 +352,30 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const sql = neon(databaseUrl);
       const kind = req.body?.kind === "REEL_AVATAR" ? "REEL_AVATAR" : "REEL_FACELESS";
       const wantsCinematic = req.body?.cinematic === true;
-      if (wantsCinematic && (dryRun || kind === "REEL_AVATAR")) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
-      if (!wantsCinematic && !dryRun && kind === "REEL_FACELESS")
+      const designMode = req.body?.designMode === "COMPARE" ? "COMPARE" : req.body?.designMode === "OPENAI" ? "OPENAI" : undefined;
+      if ((wantsCinematic || designMode) && (dryRun || kind === "REEL_AVATAR" || (wantsCinematic && designMode)))
+        return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
+      if (!wantsCinematic && !designMode && !dryRun && kind === "REEL_FACELESS")
         return res.status(409).json({ error: "REEL_CINEMATIC_MOTION_REQUIRED" });
       const reelRequest = { profileId, sourceVariantId, requestId, dryRun, kind } as const;
       const previousJob = await findRequestedReelJob(sql, reelRequest);
       if (previousJob) return res.status(202).json({ jobId: previousJob.id, state: previousJob.state, created: false });
       if (missing.length) return res.status(409).json({ error: "REEL_ENGINE_NOT_CONFIGURED", missing });
+      if (wantsCinematic && process.env.REEL_ALLOW_GENERATIVE_VIDEO !== "true")
+        return res.status(409).json({ error: "REEL_CINEMATIC_CAPABILITY_UNAVAILABLE" });
+      if (designMode) {
+        if (req.body?.approvedMaxCostUsd !== DESIGN_REEL_CAP_USD)
+          return res.status(409).json({ error: "REEL_CINEMATIC_BUDGET_NOT_APPROVED" });
+        const entitlement = new EntitlementUsageService(databaseUrl);
+        const [script, voice] = await Promise.all([
+          entitlement.canUseCapability(profileId, "video.reel.budget.script"), entitlement.canUseCapability(profileId, "ai.voice.tts"),
+        ]);
+        if (!script.allowed || !voice.allowed) return res.status(409).json({ error: "CAPABILITY_REEL_MONTHLY_LIMIT" });
+        const funding = await new ActivityBudgetEngine(databaseUrl).preflight({
+          profileId, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: DESIGN_REEL_CAP_USD, costBucket: "OTHER_AI",
+        });
+        if (!funding.allowed) return res.status(409).json({ error: funding.reason ?? "AI_BUDGET_HARD_STOP" });
+      }
       const cinematic = wantsCinematic ? authorizeCinematicQuote(cinematicConfig(process.env), req.body?.duration, req.body?.approvedMaxCostUsd) : undefined;
       if (cinematic) {
         const policy = normalizeDurationPolicy(req.body.duration, "CONTENT")!;
@@ -371,8 +393,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const blocked = await avatarEnqueueBlock(sql, profileId, dryRun);
         if (blocked) return res.status(409).json({ error: blocked });
       }
-      const duration = cinematic?.fixedDurationSeconds ? WAVESPEED_VOICE_POLICY : req.body?.duration ?? undefined;
-      const queued = await enqueueReelJob(sql, { ...reelRequest, requestedBy: access.ownerId, duration, cinematic });
+      const duration = designMode ? DESIGN_REEL_DURATION : cinematic?.fixedDurationSeconds ? WAVESPEED_VOICE_POLICY : req.body?.duration ?? undefined;
+      const queued = await enqueueReelJob(sql, { ...reelRequest, requestedBy: access.ownerId, duration, cinematic, designMode });
       if (queued.created) startReelJob(queued.id);
       return res.status(202).json({ jobId: queued.id, state: queued.state, created: queued.created });
     }

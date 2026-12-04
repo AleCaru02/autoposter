@@ -26,6 +26,7 @@ type RenderJobView = {
   dry_run?: boolean;
   kind?: "REEL_FACELESS" | "REEL_AVATAR";
   cinematic?: boolean;
+  design_mode?: "OPENAI" | "COMPARE" | null;
   voice_timing_retry_exhausted?: boolean;
   clip_retry_exhausted?: boolean;
 };
@@ -36,8 +37,8 @@ const CINEMATIC_STATUS = {
   MONTHLY_LIMIT: "Hai raggiunto la quota mensile di Reel o clip AI.",
   QUOTE: "Il preventivo delle clip supera il limite configurato per Reel.",
 };
-type Engine = { ready: boolean; missing: string[]; unavailable?: boolean; dryRunAvailable?: boolean; cinematicQuotes?: Record<string, number>; cinematicUnavailable?: keyof typeof CINEMATIC_STATUS | null };
-type ReelMode = "LOCAL" | "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
+type Engine = { ready: boolean; missing: string[]; unavailable?: boolean; dryRunAvailable?: boolean; designQuote?: number | null; cinematicQuotes?: Record<string, number>; cinematicUnavailable?: keyof typeof CINEMATIC_STATUS | null };
+type ReelMode = "LOCAL" | "DESIGN" | "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
 
 /** Duration presets for a single Reel; "" keeps the profile default (30–60 s if not set). */
 const DURATION_PRESETS: Record<string, { label: string; minSeconds?: number; maxSeconds?: number }> = {
@@ -104,6 +105,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   const [sourceId, setSourceId] = useState("");
   const [durationKey, setDurationKey] = useState("");
   const [selectedMode, setSelectedMode] = useState<ReelMode | null>(null);
+  const [compareSara, setCompareSara] = useState(false);
   const [avatarReady, setAvatarReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -146,7 +148,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   }, [profileId]);
 
   useEffect(() => {
-    setJobs([]); setEngine(null); setSources([]); setSourceId(""); setAvatarReady(false); setError(null); setSelectedMode(null); setDurationKey("");
+    setJobs([]); setEngine(null); setSources([]); setSourceId(""); setAvatarReady(false); setError(null); setSelectedMode(null); setDurationKey(""); setCompareSara(false);
     setReelFile(null); setLocalNotice(null); setEnqueueNotice(null); localUpload.current = null;
     void refresh().catch(() => { if (currentProfile.current === profileId) setEngine({ ready: false, missing: [], unavailable: true }); });
     void loadSources();
@@ -161,11 +163,12 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
 
   const quotes = engine?.cinematicQuotes;
   const defaultCinematicDuration = Object.keys(quotes ?? {})[0];
-  const reelKind = selectedMode ?? "LOCAL";
+  const reelKind = selectedMode ?? (engine?.designQuote ? "DESIGN" : "LOCAL");
+  const designed = reelKind === "DESIGN";
   const local = reelKind === "LOCAL";
   const cinematic = reelKind === "CINEMATIC";
-  const effectiveDuration = cinematic ? (quotes?.[durationKey] ? durationKey : defaultCinematicDuration ?? "") : durationKey === "30-30" ? "" : durationKey;
-  const approvedMaxCostUsd = cinematic ? quotes?.[effectiveDuration] : undefined;
+  const effectiveDuration = designed ? "30-30" : cinematic ? (quotes?.[durationKey] ? durationKey : defaultCinematicDuration ?? "") : durationKey === "30-30" ? "" : durationKey;
+  const approvedMaxCostUsd = designed ? engine?.designQuote : cinematic ? quotes?.[effectiveDuration] : undefined;
   const costLabel = approvedMaxCostUsd?.toLocaleString("it-IT", { style: "currency", currency: "USD" });
   const selectedSource = sources.find((source) => source.id === sourceId);
   const localStorageMissing = engine?.missing.includes("BLOB_READ_WRITE_TOKEN") === true;
@@ -243,12 +246,13 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   }
 
   async function createReel(dryRun = false) {
-    if (!sourceId || (cinematic && !approvedMaxCostUsd)) return;
+    if (!sourceId || ((cinematic || designed) && !approvedMaxCostUsd)) return;
     setBusy(true); setError(null); setEnqueueNotice(null);
     const preset = DURATION_PRESETS[effectiveDuration];
     const duration = preset?.minSeconds && preset.maxSeconds ? { minSeconds: preset.minSeconds, maxSeconds: preset.maxSeconds } : undefined;
     const avatar = reelKind === "REEL_AVATAR";
-    const key = `post-automatici:reel:${profileId}:${sourceId}:${reelKind}:${effectiveDuration}`;
+    const designMode = designed ? compareSara ? "COMPARE" : "OPENAI" : undefined;
+    const key = `post-automatici:reel:${profileId}:${sourceId}:${reelKind}:${effectiveDuration}:${designMode ?? ""}`;
     let requestId = pendingEnqueues.current.get(key);
     try { requestId ??= sessionStorage.getItem(key) ?? undefined; } catch { /* in-memory retry remains available */ }
     requestId ??= crypto.randomUUID();
@@ -262,6 +266,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       const result = await api("/api/render/enqueue", { method: "POST", body: JSON.stringify({
         profileId, sourceVariantId: sourceId, requestId, dryRun: avatar ? true : dryRun, duration,
         ...(avatar ? { kind: "REEL_AVATAR" } : {}), ...(cinematic ? { cinematic: true, approvedMaxCostUsd } : {}),
+        ...(designed ? { designMode, approvedMaxCostUsd } : {}),
       }) });
       if (!result.ok) {
         if (result.status >= 500) throw new Error("REEL_ENQUEUE_UNCONFIRMED");
@@ -313,7 +318,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       <span>{engine.unavailable ? "Stato della generazione AI non disponibile. Puoi ancora scaricare il brief per il PC." :
         `Generazione AI da configurare${engine.missing.length ? `: ${engine.missing.map((key) => MISSING_LABEL[key] ?? key).join(", ")}` : ""}. Il brief per il PC è disponibile.`}</span>
     </div>}
-    {engine?.ready && !defaultCinematicDuration && <p className="field-help reel-feedback" role="status">{engine.cinematicUnavailable ? CINEMATIC_STATUS[engine.cinematicUnavailable] : "La generazione cinematografica è indisponibile per questa attività."} Puoi usare il montaggio sul PC.</p>}
+    {engine?.ready && !engine.designQuote && !defaultCinematicDuration && <p className="field-help reel-feedback" role="status">La generazione online è indisponibile per il piano o il limite mensile di questa attività. Puoi importare un MP4.</p>}
 
     <div className="reel-create-row">
       <label>Contenuto di partenza
@@ -324,21 +329,22 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       </label>
       <label>Come vuoi creare il video?
         <select value={reelKind} onChange={(event) => { setSelectedMode(event.target.value as ReelMode); setError(null); setEnqueueNotice(null); }} disabled={busy}>
+          <option value="DESIGN" disabled={!engine?.designQuote}>Grafica animata · OpenAI e Remotion</option>
           <option value="LOCAL">Montaggio sul PC</option>
-          <option value="CINEMATIC" disabled={!engine?.ready || !defaultCinematicDuration}>Animazione AI · Genera online</option>
+          {defaultCinematicDuration && <option value="CINEMATIC" disabled={!engine?.ready}>Clip video generative</option>}
           {engine?.dryRunAvailable && <option value="REEL_FACELESS" disabled={!engine?.ready}>Prova tecnica a costo zero</option>}
           <option value="REEL_AVATAR" disabled={!engine?.ready || !avatarReady || !engine?.dryRunAvailable}>Con il mio avatar · anteprima simulata{avatarReady ? "" : " (configura l'avatar)"}</option>
         </select>
       </label>
       <label>Durata
-        <select value={effectiveDuration} onChange={(event) => setDurationKey(event.target.value)} disabled={busy || (!local && !engine?.ready) || (cinematic && !defaultCinematicDuration)}>
-          {Object.entries(DURATION_PRESETS).filter(([key]) => cinematic ? quotes?.[key] : key !== "30-30").map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
+        <select value={effectiveDuration} onChange={(event) => setDurationKey(event.target.value)} disabled={busy || designed || (!local && !engine?.ready) || (cinematic && !defaultCinematicDuration)}>
+          {Object.entries(DURATION_PRESETS).filter(([key]) => designed ? key === "30-30" : cinematic ? quotes?.[key] : key !== "30-30").map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
         </select>
       </label>
       {local ? <button className="primary-button" type="button" onClick={() => void downloadLocalBrief()} disabled={!sourceId || sourcesState !== "ready" || busy}>
         {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} Scarica brief per il PC
-      </button> : <button className="primary-button" type="button" onClick={() => void createReel(reelKind === "REEL_FACELESS")} disabled={!engine?.ready || !sourceId || sourcesState !== "ready" || busy || (cinematic && !approvedMaxCostUsd)}>
-        {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} {cinematic ? `Genera Reel · max ${costLabel ?? "—"}` : reelKind === "REEL_AVATAR" ? "Crea anteprima avatar" : "Avvia prova a secco"}
+      </button> : <button className="primary-button" type="button" onClick={() => void createReel(reelKind === "REEL_FACELESS")} disabled={!engine?.ready || !sourceId || sourcesState !== "ready" || busy || ((cinematic || designed) && !approvedMaxCostUsd)}>
+        {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} {cinematic || designed ? `Genera Reel · max ${costLabel ?? "—"}` : reelKind === "REEL_AVATAR" ? "Crea anteprima avatar" : "Avvia prova a secco"}
       </button>}
     </div>
     {selectedSource?.hook && <p className="reel-selected-source"><strong>Contenuto scelto</strong><span>{selectedSource.hook}</span></p>}
@@ -360,6 +366,10 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       {localNotice && <p role="status">{localNotice} <NavLink to="/app/approvazioni">Apri Revisioni</NavLink></p>}
     </div>}
     {cinematic && <p className="field-help reel-feedback">L’animazione segue lo stile del brand anche nei prossimi Reel. Il tetto include animazioni, voce e sceneggiatura.</p>}
+    {designed && <label className="field-help reel-feedback">
+      <input type="checkbox" checked={compareSara} onChange={(event) => setCompareSara(event.target.checked)} disabled={busy}/>
+      Confronta la voce OpenAI con Sara in Revisione. Il confronto usa lo stesso copione e non aggiunge una tariffa API.
+    </label>}
     {enqueueNotice && <p className="reel-request-confirmed" role="status">{enqueueNotice}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
 
@@ -381,7 +391,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
         {(job.state === "FAILED" || job.state === "BLOCKED") && <p className="manual-warning">{errorMessage(job.last_error_code)}</p>}
         {job.video_url && <ReelVideo className="reel-player" profileId={profileId} src={job.video_url} poster={job.cover_url} />}
         <footer>
-          <small>{new Date(job.created_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}{job.duration_seconds ? ` · ${job.duration_seconds.toFixed(1)} s` : ""} · {job.cinematic ? "costo stimato" : "costo"} {job.cost_usd.toFixed(2)} $</small>
+          <small>{new Date(job.created_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}{job.duration_seconds ? ` · ${job.duration_seconds.toFixed(1)} s` : ""} · {job.design_mode ? "API OpenAI" : job.cinematic ? "costo stimato" : "costo"} {job.cost_usd.toFixed(job.design_mode ? 4 : 2)} $</small>
           {job.state === "READY_FOR_REVIEW" && <NavLink className="secondary-button" to="/app/approvazioni">Rivedi e approva</NavLink>}
           {job.state === "QUEUED" && job.steps_completed > 0 &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "resume")}>Continua elaborazione</button>}

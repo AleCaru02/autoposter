@@ -3,6 +3,7 @@ import { openAiErrorDetail } from "./openai-access.js";
 import { countWords, DEFAULT_REEL_DURATION, scriptTargets, SPOKEN_WORDS_PER_SECOND, type ReelDurationPolicy } from "./reel-duration.js";
 import { REEL_MOTION_KINDS, validMotionDirection, type ReelMotionDirection } from "./reel-motion.js";
 import { brandReelTreatment, REEL_VISUAL_DIRECTION, reelAccentWord, type ReelVisualTreatment } from "./reel-art-direction.js";
+import { DESIGN_ICONS, validReelDesign, type ReelDesign } from "./reel-design.js";
 
 /**
  * Reel scene planner. It does NOT invent a new message: it adapts an existing, already
@@ -14,7 +15,7 @@ export const REEL_SCRIPT_MODEL = "gpt-5.6-terra";
 /** Calibrated on real gpt-4o-mini-tts Italian narration (see reel-duration.ts). */
 export const ITALIAN_WORDS_PER_SECOND = SPOKEN_WORDS_PER_SECOND;
 
-export type ReelScene = { voiceover: string; visualBrief: string; motion?: ReelMotionDirection | null; accentWord?: string | null };
+export type ReelScene = { voiceover: string; visualBrief: string; motion?: ReelMotionDirection | null; accentWord?: string | null; design?: ReelDesign };
 export type ReelCreativeDirection = {
   editorial: {
     objective: string | null;
@@ -82,6 +83,24 @@ const SCRIPT_SCHEMA = {
 } as const;
 
 const cinematicScene = SCRIPT_SCHEMA.properties.scenes;
+const DESIGN_SCRIPT_SCHEMA = {
+  ...SCRIPT_SCHEMA,
+  properties: { ...SCRIPT_SCHEMA.properties, scenes: { ...cinematicScene, items: {
+    ...cinematicScene.items, required: [...cinematicScene.items.required, "accentWord", "design"],
+    properties: { ...cinematicScene.items.properties,
+      accentWord: { type: ["string", "null"] },
+      design: {
+        type: "object", additionalProperties: false, required: ["title", "tiles"],
+        properties: { title: { type: "string" }, tiles: {
+          type: "array", minItems: 1, maxItems: 3, items: {
+            type: "object", additionalProperties: false, required: ["label", "icon"],
+            properties: { label: { type: "string" }, icon: { type: "string", enum: DESIGN_ICONS } },
+          },
+        } },
+      },
+    },
+  } } },
+} as const;
 const CINEMATIC_SCRIPT_SCHEMA = {
   ...SCRIPT_SCHEMA,
   required: [...SCRIPT_SCHEMA.required, "continuity"],
@@ -143,7 +162,9 @@ const SOCIAL_PROOF = /\b(?:recension[ei]|testimonian(?:za|ze)|caso studio|casi s
 /** Deterministic anti-fabrication guard: every number and social-proof reference must exist in the source. */
 export function unsupportedScriptClaims(script: ReelScript, source: ReelSource) {
   const sourceText = [source.topic, source.hook, source.caption, source.cta, ...(source.confirmedFacts ?? [])].filter(Boolean).join(" ").toLowerCase();
-  const scriptText = [script.hook, narrationText(script), script.cta, script.caption, script.coverText].join(" ");
+  const designText = script.scenes.filter(scene => validReelDesign(scene.design))
+    .flatMap(scene => [scene.design!.title, ...scene.design!.tiles.map(tile => tile.label)]);
+  const scriptText = [script.hook, narrationText(script), script.cta, script.caption, script.coverText, ...designText].join(" ");
   const issues: string[] = [];
   for (const number of scriptText.match(/\d+(?:[.,]\d+)?/g) ?? []) {
     if (!sourceText.includes(number.toLowerCase())) issues.push(`NUMBER_NOT_IN_SOURCE:${number}`);
@@ -154,7 +175,7 @@ export function unsupportedScriptClaims(script: ReelScript, source: ReelSource) 
   return [...new Set(issues)];
 }
 
-export function validateReelScript(script: ReelScript, source: ReelSource, policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds"> = DEFAULT_REEL_DURATION, exactScenes?: number) {
+export function validateReelScript(script: ReelScript, source: ReelSource, policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds"> = DEFAULT_REEL_DURATION, exactScenes?: number, designed = false) {
   const errors: string[] = [];
   const targets = scriptTargets(policy);
   if (script.scenes.length < (exactScenes ?? targets.minScenes) || script.scenes.length > (exactScenes ?? targets.maxScenes)) errors.push("REEL_SCRIPT_SCENES_INVALID");
@@ -162,7 +183,8 @@ export function validateReelScript(script: ReelScript, source: ReelSource, polic
   if (script.scenes.some((scene) => scene.visualBrief.trim().length < 30)) errors.push("REEL_SCRIPT_VISUAL_BRIEF_WEAK");
   const shotBriefs = script.scenes.map((scene) => scene.visualBrief.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/gu, " ").trim());
   if (new Set(shotBriefs).size < shotBriefs.length) errors.push("REEL_SCRIPT_REPEATED_SHOT");
-  if (exactScenes && script.scenes.filter((scene) => validMotionDirection(scene.motion)).length < 2)
+  if (designed && script.scenes.some(scene => !validReelDesign(scene.design))) errors.push("REEL_GRAPHIC_BRIEF_INVALID");
+  if (!designed && exactScenes && script.scenes.filter((scene) => validMotionDirection(scene.motion)).length < 2)
     errors.push("REEL_SCRIPT_MOTION_MISSING");
   const words = countWords(narrationText(script));
   if (words > targets.maxWords) errors.push("REEL_SCRIPT_TOO_LONG");
@@ -175,7 +197,7 @@ export function validateReelScript(script: ReelScript, source: ReelSource, polic
   return errors;
 }
 
-export type ScriptRequestOptions = { policy?: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">; feedback?: string | null; cinematic?: boolean; exactScenes?: number; fixedDurationSeconds?: number };
+export type ScriptRequestOptions = { policy?: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">; feedback?: string | null; cinematic?: boolean; designed?: boolean; exactScenes?: number; fixedDurationSeconds?: number };
 
 /** Length instructions sent to the model; the same numbers are enforced by validateReelScript. */
 export function scriptLengthInstructions(policy: Pick<ReelDurationPolicy, "minSeconds" | "maxSeconds">, exactScenes?: number) {
@@ -195,6 +217,11 @@ export function buildReelScriptPrompt(input: { source: ReelSource } & ScriptRequ
       "Usa il nome del profilo nella sua forma esatta soltanto se pertinente al racconto. Non inventare nomi, clienti, loghi o persone che rappresentino il profilo. Applica la palette e lo stile del profilo quando il soggetto lo permette, con accenti leggibili nei dettagli e nel montaggio.",
       scriptLengthInstructions(policy, input.exactScenes),
       input.fixedDurationSeconds ? `Il montaggio dura esattamente ${input.fixedDurationSeconds} secondi. Punta a una lettura naturale che lasci meno di un secondo al finale. Lascia il finale per un invito breve, accompagnato da un'azione che continua durante la pausa.` : "",
+      input.designed ? [
+        `Il Brand Kit fissa la regia per questa attività: ${REEL_VISUAL_DIRECTION[treatment].planning}`,
+        "Regia per animazione vettoriale 9:16. design.title è il titolo in scena, massimo 42 caratteri. design.tiles contiene da 1 a 3 elementi che appariranno in sequenza mentre la voce li nomina. Ogni label è lunga al massimo 24 caratteri e descrive l'oggetto, l'azione o il passaggio concreto. Alterna un oggetto in primo piano e sequenze di azioni. visualBrief descrive cosa si muove e cosa deve risultare chiaro. accentWord è una singola parola pronunciata, oppure null.",
+        "Scrivi circa 70–77 parole totali, senza puntini di sospensione. Usa italianismi chiari al posto di sigle e parole inglesi quando non sono nomi di prodotto.",
+      ].join("\n") : "",
       "Se la fonte è lunga, seleziona i punti più utili invece di comprimerli tutti: meglio meno concetti detti bene.",
       "Costruisci la progressione del montaggio con apertura, prova visiva e conseguenza. Ogni scena mostra un'informazione nuova. Mantieni gli elementi ricorrenti e fai avanzare gesto, inquadratura o stato dell'oggetto. Quando la voce spiega una scelta, il fotogramma mostra il dettaglio che la giustifica.",
       "Fai avanzare voce e immagini insieme. Apri su un fatto, una domanda o un contrasto immediatamente visibile. Posiziona le rivelazioni al momento in cui vengono pronunciate. Una scena può contenere più azioni concatenate, come selezione, risposta e conferma.",
@@ -206,7 +233,7 @@ export function buildReelScriptPrompt(input: { source: ReelSource } & ScriptRequ
         "continuity: in massimo 320 caratteri fissa stile di disegno, palette, fondale, scala e forme ricorrenti. Il risultato di una ripresa prepara l'azione della successiva.",
         "accentWord: scegli una parola chiave già presente nella battuta di questa scena per evidenziarla nel sottotitolo, oppure null.",
       ].join("\n") : "",
-      input.cinematic
+      input.designed ? "" : input.cinematic
         ? "visualBrief: dirigi un'animazione verticale 9:16. Specifica stato iniziale, quale elemento si muove, cosa tocca o modifica, stato finale e raccordo. Inizia con azione visibile. Mostra la conseguenza abbastanza a lungo per leggerla. Tieni il soggetto lontano dai bordi e dallo spazio dei sottotitoli. Nessun volto riconoscibile, logo, scritta, watermark o numero dipinto nel video."
         : "visualBrief: dirigi una foto verticale 9:16 per scena. Alterna scala, punto di vista e soggetto, mantenendo la stessa luce e palette. Ogni immagine deve aggiungere un dettaglio al racconto. Nessun volto riconoscibile, logo o testo.",
       input.cinematic ? "motion: in due o tre scene scegli una reazione grafica disegnata in montaggio. TOUCH per una selezione, LINK per un flusso tra due punti, COMPARE per mettere in evidenza due alternative affiancate, CONFIRM per un cambio di stato riuscito. Usa null dove non serve. at indica la frazione di scena del gesto o della rivelazione. x/y e targetX/targetY sono coordinate normalizzate dall'alto a sinistra. Per TOUCH e CONFIRM ripeti x/y nei campi target. Per LINK e COMPARE indica due punti ben distinti; per COMPARE scegli lo stesso livello verticale. Indica nel visualBrief dove e quando si muovono gli elementi; i simboli saranno disegnati durante il montaggio." : "",
@@ -219,7 +246,7 @@ export function buildReelScriptPrompt(input: { source: ReelSource } & ScriptRequ
       editorial: input.source.direction?.editorial,
       source: input.source,
     },
-    schema: input.cinematic ? CINEMATIC_SCRIPT_SCHEMA : SCRIPT_SCHEMA,
+    schema: input.designed ? DESIGN_SCRIPT_SCHEMA : input.cinematic ? CINEMATIC_SCRIPT_SCHEMA : SCRIPT_SCHEMA,
   };
 }
 
@@ -236,7 +263,7 @@ export async function generateReelScript(input: { apiKey: string; source: ReelSo
       instructions: prompt.instructions,
       input: JSON.stringify(prompt.content),
       text: { verbosity: "low", format: { type: "json_schema", name: "post_automatici_reel_script", strict: true, schema: prompt.schema } },
-      max_output_tokens: input.cinematic ? 2800 : 2200,
+      max_output_tokens: input.cinematic || input.designed ? 2800 : 2200,
     }),
   });
   if (!response.ok) throw new Error(`OPENAI_REEL_SCRIPT_HTTP_${response.status}: ${await openAiErrorDetail(response)}`);
@@ -245,7 +272,7 @@ export async function generateReelScript(input: { apiKey: string; source: ReelSo
   const text = outputText(body);
   if (!text) throw new Error("OPENAI_REEL_SCRIPT_EMPTY");
   const script = JSON.parse(text) as ReelScript;
-  if (input.cinematic) {
+  if (input.cinematic || input.designed) {
     script.visualTreatment = brandReelTreatment(input.source.direction?.brand.visualStyle);
     for (const scene of script.scenes) scene.accentWord = reelAccentWord(scene.accentWord, scene.voiceover) ?? null;
   }

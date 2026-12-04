@@ -8,6 +8,7 @@ import { CapabilityMeter } from "./capability-meter.js";
 import { generateReelScript } from "./reel-script.js";
 import { synthesizeSaraNarration } from "./sara-tts.js";
 import { synthesizeRealtimeNarration } from "./openai-realtime-voice.js";
+import { synthesizeNarration } from "./openai-tts.js";
 import { fetchArtifact, storeReelArtifact } from "./reel-storage.js";
 import { finalizeRenderJob, saveRenderStep } from "./render-jobs.js";
 import { ReelPipelineError, type Metered, type ReelContext, type ReelDeps, type RenderJob } from "./reel-pipeline.js";
@@ -250,6 +251,15 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
         return storeReelArtifact({ profileId: job.profile_id, jobId: job.id, name: `scene-${index}.mp4`, body: bytes, contentType: "video/mp4", token: env.BLOB_READ_WRITE_TOKEN });
       },
     } : undefined,
+    async synthesizeDesign(text, tone) {
+      const { audio, model, voice, requestId } = await synthesizeNarration({ apiKey, text, tone });
+      return { value: { audio, model, voice }, usage: [{ operation: "REEL_TTS", model, inputTokens: null,
+        outputTokens: null, costUsd: null, metadata: { provider_request_id: requestId } }] };
+    },
+    async synthesizeSaraSample(lines) {
+      const { synthesizeSaraInWorker } = await import("./sara-cloud.js");
+      return synthesizeSaraInWorker(lines);
+    },
     async synthesize(text, tone, policy, recoverVoice) {
       try {
         if (!recoverVoice && env.FAL_KEY?.trim()) return await synthesizeSaraNarration(env.FAL_KEY, text);

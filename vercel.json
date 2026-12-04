@@ -60,7 +60,7 @@
   "functions": {
     "api/render.ts": {
       "maxDuration": 800,
-      "includeFiles": "{node_modules/@ff*-installer/linux-x64/**,node_modules/@fontsource/inter/files/inter-latin-[47]00-normal.woff,node_modules/@resvg/resvg-wasm/*.wasm}"
+      "includeFiles": "{node_modules/@ff*-installer/linux-x64/**,node_modules/@fontsource/inter/files/inter-latin-[47]00-normal.woff,node_modules/@resvg/resvg-wasm/*.wasm,node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.*,node_modules/@echogarden/*/*.data}"
     },
     "api/avatar.ts": {
       "maxDuration": 60,
