@@ -212,6 +212,23 @@ try {
 
   {
     const calls = { script: 0, tts: 0, images: 0, saved: 0, cost: 0 };
+    const job: RenderJob = { ...newJob("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeed"), step: "VOICE", steps_completed: 1,
+      designMode: "OPENAI", designNarrator: "SARA", artifacts: { script: shortScript } };
+    const deps = makeDeps([], 29.4, calls);
+    deps.metered = async () => assert.fail("Sara must not reserve a paid provider attempt");
+    deps.synthesizeDesign = async (text, _tone, _policy, _previous, narrator) => {
+      assert.equal(narrator, "SARA");
+      assert.equal(text, narrationText(shortScript));
+      return { value: { audio: await tone(29.4), model: "kokoro-82m-v1.0", voice: "if_sara" }, usage: [] };
+    };
+    await advanceRenderJob(job, deps, stopBeforeVisuals);
+    assert.equal(job.step, "VISUALS");
+    assert.equal(job.artifacts.voice?.voice, "if_sara");
+    assert.equal(calls.cost, 0);
+  }
+
+  {
+    const calls = { script: 0, tts: 0, images: 0, saved: 0, cost: 0 };
     const saved = join(dir, "realtime-with-pauses.wav");
     const sourceSignal = "aevalsrc=if(lt(mod(t\\,4)\\,0.65)\\,0\\,0.13*sin(2*PI*230*t)):s=24000:d=34";
     assert.equal((await runMediaBinary("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", sourceSignal, saved], { timeoutMs: 30_000 })).code, 0);

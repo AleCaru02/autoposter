@@ -25,7 +25,7 @@ import { authorizeCinematicQuote, cinematicCapability, cinematicConfig, cinemati
 import { normalizeDurationPolicy, resolveDurationPolicy } from "./_lib/reel/reel-duration.js";
 import { EntitlementUsageService } from "./_lib/entitlement-usage.js";
 import { ActivityBudgetEngine } from "./_lib/activity-budget.js";
-import { DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION, DESIGN_VOICE_TRIAL_CAP_USD } from "./_lib/reel/reel-design.js";
+import { DEFAULT_DESIGN_NARRATOR, DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION, DESIGN_VOICE_TRIAL_CAP_USD } from "./_lib/reel/reel-design.js";
 
 // Pro + Fluid compute: one invocation can finish a whole Reel (script, voice, 6 stills, render).
 export const config = { maxDuration: 800 };
@@ -310,7 +310,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const cinematicUnavailable = !cinematic ? "PROVIDER" : clips?.reason === "ENTITLEMENT_DISABLED" || scripts?.reason === "ENTITLEMENT_DISABLED" ? "PLAN"
         : !clips?.allowed || (scripts && !scripts.allowed) ? "MONTHLY_LIMIT" : Object.keys(cinematicQuotes).length ? null : "QUOTE";
       return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed(), cinematicQuotes, cinematicProvider: provider, cinematicUnavailable,
-        designQuote: readiness.ready && designScript.allowed && designVoice.allowed ? DESIGN_REEL_CAP_USD : null }, jobs });
+        designNarrator: DEFAULT_DESIGN_NARRATOR, designRealtimeAvailable: designVoice.allowed,
+        designQuote: readiness.ready && designScript.allowed && (DEFAULT_DESIGN_NARRATOR === "SARA" || designVoice.allowed) ? DESIGN_REEL_CAP_USD : null }, jobs });
     }
 
     if (path === "voice-trial") {
@@ -398,7 +399,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const [script, voice] = await Promise.all([
           entitlement.canUseCapability(profileId, "video.reel.budget.script"), entitlement.canUseCapability(profileId, "ai.voice.tts"),
         ]);
-        if (!script.allowed || !voice.allowed) return res.status(409).json({ error: "CAPABILITY_REEL_MONTHLY_LIMIT" });
+        const needsPaidVoice = designMode === "COMPARE" || DEFAULT_DESIGN_NARRATOR !== "SARA";
+        if (!script.allowed || (needsPaidVoice && !voice.allowed)) return res.status(409).json({ error: "CAPABILITY_REEL_MONTHLY_LIMIT" });
         const funding = await new ActivityBudgetEngine(databaseUrl).preflight({
           profileId, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: DESIGN_REEL_CAP_USD, costBucket: "OTHER_AI",
         });

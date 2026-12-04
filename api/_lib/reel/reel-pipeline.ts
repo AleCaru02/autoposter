@@ -17,7 +17,7 @@ import { loudnessQa, longestNarrationPause, measureLoudness, narrationMixFilter,
 import { SARA_NARRATION_MODEL, SARA_NARRATION_VOICE } from "./sara-tts.js";
 import { REALTIME_NARRATION_MODEL } from "./openai-realtime-voice.js";
 import { estimateTtsCostUsd, REEL_TTS_MODEL, REEL_TTS_VOICE, TTS_COST_BASIS, TTS_RATES } from "./openai-tts.js";
-import { DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION, DESIGN_VOICE_TRIAL_CAP_USD, renderDesignScene } from "./reel-design.js";
+import { DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION, DESIGN_VOICE_TRIAL_CAP_USD, renderDesignScene, SARA_CLOUD_MODEL, SARA_CLOUD_VOICE, type DesignNarrator } from "./reel-design.js";
 import { VOICE_COMPARISON_RESERVE_USD, type VoiceAssessment } from "./reel-voice-comparison.js";
 import { countWords, DEFAULT_REEL_DURATION, planVoiceFit, REEL_DURATION_BOUNDS, REEL_MAX_VOICE_PAUSE_SECONDS, REEL_TAIL_SECONDS, scriptTargets, type ReelDurationPolicy } from "./reel-duration.js";
 
@@ -45,7 +45,8 @@ export type ReelVoiceArtifact = StoredArtifact & {
 
 export function isSupportedReelVoice(narration: Pick<ReelVoiceArtifact, "model" | "voice" | "blocked"> | undefined, designed = false) {
   if (!narration || narration.blocked) return false;
-  return (designed && narration.model === REEL_TTS_MODEL && narration.voice === REEL_TTS_VOICE) ||
+  return (designed && ((narration.model === REEL_TTS_MODEL && narration.voice === REEL_TTS_VOICE) ||
+    (narration.model === SARA_CLOUD_MODEL && narration.voice === SARA_CLOUD_VOICE))) ||
     (narration.model === SARA_NARRATION_MODEL && narration.voice === SARA_NARRATION_VOICE) ||
     (narration.model === REALTIME_NARRATION_MODEL && narration.voice === "marin");
 }
@@ -90,6 +91,7 @@ export type RenderJob = {
   kind?: "REEL_FACELESS" | "REEL_AVATAR";
   cinematic?: CinematicQuote;
   designMode?: "OPENAI" | "COMPARE";
+  designNarrator?: DesignNarrator;
   voiceTrial?: boolean;
 };
 
@@ -120,7 +122,7 @@ export type ReelDeps = {
     value: { audio: Uint8Array; model: string; voice: string; mimeType?: "audio/wav"; matchedScript?: boolean };
     usage: TechnicalUsage[];
   }>;
-  synthesizeDesign?(text: string, tone: string | null, policy: ReelDurationPolicy, previousSeconds?: number, voiceTrial?: boolean): ReturnType<ReelDeps["synthesize"]>;
+  synthesizeDesign?(text: string, tone: string | null, policy: ReelDurationPolicy, previousSeconds?: number, narrator?: DesignNarrator): ReturnType<ReelDeps["synthesize"]>;
   synthesizeSaraSample?(lines: string[]): Promise<Uint8Array>;
   assessVoices?(realtimeMp3: Uint8Array, saraMp3: Uint8Array): Promise<{ value: VoiceAssessment; usage: TechnicalUsage[] }>;
   store(job: RenderJob, name: string, body: Uint8Array, contentType: string): Promise<StoredArtifact>;
@@ -239,6 +241,12 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
   return { artifacts: { ...job.artifacts, script: { ...script, direction: context.source.direction }, lengthControl }, cost };
 }
 
+async function compactRealtimePauses(source: string, output: string) {
+  const ffmpeg = await runMediaBinary("ffmpeg", ["-y", "-loglevel", "error", "-i", source, "-af",
+    "silenceremove=start_periods=1:start_duration=0.015:start_threshold=-48dB:start_silence=0.10:stop_periods=-1:stop_duration=0.30:stop_threshold=-46dB:stop_silence=0.22", output], { timeoutMs: 35_000 });
+  if (ffmpeg.code !== 0) throw new ReelPipelineError("REEL_VOICE_TRIAL_FIT_FAILED", false);
+}
+
 async function fitSavedRealtimeVoice(job: RenderJob, deps: ReelDeps, source: ReelVoiceArtifact) {
   const dir = mkdtempSync(join(tmpdir(), "reel-realtime-fit-"));
   try {
@@ -246,9 +254,7 @@ async function fitSavedRealtimeVoice(job: RenderJob, deps: ReelDeps, source: Ree
     const compact = join(dir, "compact.wav");
     const output = join(dir, "voice-fit.mp3");
     writeFileSync(raw, await deps.fetchArtifact(source.url));
-    const ffmpeg = await runMediaBinary("ffmpeg", ["-y", "-loglevel", "error", "-i", raw, "-af",
-      "silenceremove=start_periods=1:start_duration=0.015:start_threshold=-48dB:start_silence=0.10:stop_periods=-1:stop_duration=0.30:stop_threshold=-46dB:stop_silence=0.22", compact], { timeoutMs: 35_000 });
-    if (ffmpeg.code !== 0) throw new ReelPipelineError("REEL_VOICE_TRIAL_FIT_FAILED", false);
+    await compactRealtimePauses(raw, compact);
     const fit = planVoiceFit(await probeAudioSeconds(compact), jobDurationPolicy(job), 30);
     if (fit.action === "BLOCK") throw new ReelPipelineError(fit.code, false, fit.message);
     const tempo = "tempo" in fit ? fit.tempo : 1;
@@ -271,59 +277,73 @@ export async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelCont
   if (existing?.blocked) throw new ReelPipelineError(existing.blocked.code, false, existing.blocked.message);
   if (existing) return { artifacts: job.artifacts, cost: 0 }; // resume: already paid and persisted
   if (job.voiceTrial && job.artifacts.voiceTimingSource) return fitSavedRealtimeVoice(job, deps, job.artifacts.voiceTimingSource);
-  assertWithinJobCap(job, REEL_COST_RESERVE_USD.voice + (job.kind === "REEL_AVATAR" ? 0 : visualCostReserve(job, script.scenes.length, policy)), capUsd);
+  const narrator = job.voiceTrial ? "REALTIME" : job.designNarrator;
+  const voiceReserve = narrator === "SARA" ? 0 : REEL_COST_RESERVE_USD.voice;
+  assertWithinJobCap(job, voiceReserve + (job.kind === "REEL_AVATAR" ? 0 : visualCostReserve(job, script.scenes.length, policy)), capUsd);
   const text = narrationText(script);
-  const result = await deps.metered<ReelVoiceArtifact>({
+  const prepareVoice = async () => {
+    const spoken = job.designMode
+      ? await deps.synthesizeDesign?.(text, context.source.tone, policy, job.artifacts.voiceTimingPreviousSeconds, narrator)
+      : await deps.synthesize(text, context.source.tone, policy, job.artifacts.voiceTimingRetry || job.artifacts.voiceRecovery);
+    if (!spoken) throw new ReelPipelineError("REEL_DESIGN_VOICE_NOT_CONFIGURED", false);
+    const dir = mkdtempSync(join(tmpdir(), "reel-voice-"));
+    try {
+      const rawPath = join(dir, spoken.value.mimeType === "audio/wav" ? "voice-raw.wav" : "voice-raw.mp3");
+      writeFileSync(rawPath, spoken.value.audio);
+      const rawSeconds = await probeAudioSeconds(rawPath);
+      const fixedDuration = job.designMode ? 30 : job.cinematic?.fixedDurationSeconds;
+      let fit = planVoiceFit(rawSeconds, policy, fixedDuration);
+      let measuredPath = rawPath;
+      let audio = spoken.value.audio;
+      let mimeType: string = spoken.value.mimeType ?? "audio/mpeg";
+      let seconds = rawSeconds;
+      if (narrator === "REALTIME" && spoken.value.matchedScript !== false && fit.action === "BLOCK" && fit.code === "REEL_VOICE_TOO_LONG") {
+        const compact = join(dir, "compact.wav");
+        const compactSeconds = await compactRealtimePauses(rawPath, compact).then(() => probeAudioSeconds(compact)).catch(() => null);
+        const compactFit = compactSeconds === null ? fit : planVoiceFit(compactSeconds, policy, fixedDuration);
+        if (compactSeconds !== null && compactFit.action !== "BLOCK") {
+          measuredPath = compact;
+          seconds = compactSeconds;
+          fit = compactFit;
+          audio = readFileSync(compact);
+          mimeType = "audio/wav";
+        }
+      }
+      if ("tempo" in fit) {
+        const fittedPath = join(dir, "voice.mp3");
+        await changeAudioTempo(measuredPath, fittedPath, fit.tempo);
+        measuredPath = fittedPath;
+        audio = new Uint8Array(readFileSync(fittedPath));
+        mimeType = "audio/mpeg";
+        seconds = await probeAudioSeconds(fittedPath);
+      }
+      const tailSeconds = fit.action === "BLOCK" ? REEL_TAIL_SECONDS : fixedDuration ? Math.max(0, fixedDuration - seconds) : fit.tailSeconds;
+      let pauseSeconds = 0;
+      if (fit.action !== "BLOCK" && spoken.value.matchedScript !== false) {
+        const loudness = await measureLoudness(measuredPath, REEL_NARRATION_FILTER);
+        pauseSeconds = await longestNarrationPause(measuredPath, fixedDuration ?? seconds + tailSeconds, narrationMixFilter(loudness));
+      }
+      const stored = await deps.store(job, mimeType === "audio/wav" ? "voice.wav" : "voice.mp3", audio, mimeType);
+      const usage = spoken.usage.map((event) => ({ ...event, costUsd: event.costUsd ?? estimateTtsCostUsd(rawSeconds, text.length), metadata: { ...(event.metadata ?? {}), seconds: rawSeconds, ...(event.costUsd == null ? { cost_basis: TTS_COST_BASIS, rates_verified_at: TTS_RATES.verifiedAt } : {}) } }));
+      const value: ReelVoiceArtifact = {
+        ...stored, seconds, rawSeconds, model: spoken.value.model, voice: spoken.value.voice,
+        tempo: "tempo" in fit ? fit.tempo : 1,
+        tailSeconds,
+        ...(spoken.value.matchedScript === false
+          ? { blocked: { code: "REEL_VOICE_SCRIPT_MISMATCH", message: "La narrazione non corrisponde al copione." } }
+          : fit.action === "BLOCK" ? { blocked: { code: fit.code, message: fit.message } }
+            : pauseSeconds > REEL_MAX_VOICE_PAUSE_SECONDS ? { blocked: { code: "REEL_VOICE_PAUSE_TOO_LONG", message: narrationPauseMessage(pauseSeconds) } } : {}),
+      };
+      return { value, usage };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const result = narrator === "SARA" ? { value: (await prepareVoice()).value, costUsd: 0 } : await deps.metered<ReelVoiceArtifact>({
     capability: "ai.voice.tts",
     idempotencyKey: `reel-tts:v1:${job.id}${job.artifacts.voiceTimingRetry ? ":timing" : job.artifacts.voiceRecovery ? ":recovery" : ""}`,
-    estimatedUsd: REEL_COST_RESERVE_USD.voice,
-    // Audio is measured, fitted to the policy and stored inside the metered call: a resume after
-    // commit reuses the stored file and the stored decision.
-    run: async () => {
-      const spoken = job.designMode
-        ? await deps.synthesizeDesign?.(text, context.source.tone, policy, job.artifacts.voiceTimingPreviousSeconds, job.voiceTrial)
-        : await deps.synthesize(text, context.source.tone, policy, job.artifacts.voiceTimingRetry || job.artifacts.voiceRecovery);
-      if (!spoken) throw new ReelPipelineError("REEL_DESIGN_VOICE_NOT_CONFIGURED", false);
-      const dir = mkdtempSync(join(tmpdir(), "reel-voice-"));
-      try {
-        const rawPath = join(dir, spoken.value.mimeType === "audio/wav" ? "voice-raw.wav" : "voice-raw.mp3");
-        writeFileSync(rawPath, spoken.value.audio);
-        const rawSeconds = await probeAudioSeconds(rawPath);
-        const fixedDuration = job.designMode ? 30 : job.cinematic?.fixedDurationSeconds;
-        const fit = planVoiceFit(rawSeconds, policy, fixedDuration);
-        let audio = spoken.value.audio;
-        let mimeType: string = spoken.value.mimeType ?? "audio/mpeg";
-        let seconds = rawSeconds;
-        if ("tempo" in fit) {
-          const fittedPath = join(dir, "voice.mp3");
-          await changeAudioTempo(rawPath, fittedPath, fit.tempo);
-          audio = new Uint8Array(readFileSync(fittedPath));
-          mimeType = "audio/mpeg";
-          seconds = await probeAudioSeconds(fittedPath);
-        }
-        const tailSeconds = fit.action === "BLOCK" ? REEL_TAIL_SECONDS : fixedDuration ? Math.max(0, fixedDuration - seconds) : fit.tailSeconds;
-        let pauseSeconds = 0;
-        if (fit.action !== "BLOCK" && spoken.value.matchedScript !== false) {
-          const measuredPath = "tempo" in fit ? join(dir, "voice.mp3") : rawPath;
-          const loudness = await measureLoudness(measuredPath, REEL_NARRATION_FILTER);
-          pauseSeconds = await longestNarrationPause(measuredPath, fixedDuration ?? seconds + tailSeconds, narrationMixFilter(loudness));
-        }
-        const stored = await deps.store(job, mimeType === "audio/wav" ? "voice.wav" : "voice.mp3", audio, mimeType);
-        const usage = spoken.usage.map((event) => ({ ...event, costUsd: event.costUsd ?? estimateTtsCostUsd(rawSeconds, text.length), metadata: { ...(event.metadata ?? {}), seconds: rawSeconds, ...(event.costUsd == null ? { cost_basis: TTS_COST_BASIS, rates_verified_at: TTS_RATES.verifiedAt } : {}) } }));
-        const value: ReelVoiceArtifact = {
-          ...stored, seconds, rawSeconds, model: spoken.value.model, voice: spoken.value.voice,
-          tempo: "tempo" in fit ? fit.tempo : 1,
-          tailSeconds,
-          ...(spoken.value.matchedScript === false
-            ? { blocked: { code: "REEL_VOICE_SCRIPT_MISMATCH", message: "La narrazione non corrisponde al copione." } }
-            : fit.action === "BLOCK" ? { blocked: { code: fit.code, message: fit.message } }
-              : pauseSeconds > REEL_MAX_VOICE_PAUSE_SECONDS ? { blocked: { code: "REEL_VOICE_PAUSE_TOO_LONG", message: narrationPauseMessage(pauseSeconds) } } : {}),
-        };
-        return { value, usage };
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    },
+    estimatedUsd: voiceReserve,
+    run: prepareVoice,
     encode: (voice) => ({ voice }),
     decode: (cached) => cached.voice as ReelVoiceArtifact,
   });
