@@ -251,8 +251,8 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
         return storeReelArtifact({ profileId: job.profile_id, jobId: job.id, name: `scene-${index}.mp4`, body: bytes, contentType: "video/mp4", token: env.BLOB_READ_WRITE_TOKEN });
       },
     } : undefined,
-    async synthesizeDesign(text, tone) {
-      const { audio, model, voice, requestId } = await synthesizeNarration({ apiKey, text, tone });
+    async synthesizeDesign(text, tone, policy, previousSeconds) {
+      const { audio, model, voice, requestId } = await synthesizeNarration({ apiKey, text, tone, targetSeconds: policy.maxSeconds - 1, previousSeconds });
       return { value: { audio, model, voice }, usage: [{ operation: "REEL_TTS", model, inputTokens: null,
         outputTokens: null, costUsd: null, metadata: { provider_request_id: requestId } }] };
     },

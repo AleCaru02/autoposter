@@ -60,6 +60,7 @@ export type ReelArtifacts = {
   saraSample?: StoredArtifact;
   voiceRecovery?: true;
   voiceTimingRetry?: true;
+  voiceTimingPreviousSeconds?: number;
   clipThrottleRetryIndex?: number;
   video?: StoredArtifact & { probe: ReelProbe; renderMs: number; loudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb" | "lra">; narrationLoudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb">; narrationPauseSeconds?: number };
   cover?: StoredArtifact;
@@ -115,7 +116,7 @@ export type ReelDeps = {
     value: { audio: Uint8Array; model: string; voice: string; mimeType?: "audio/wav"; matchedScript?: boolean };
     usage: TechnicalUsage[];
   }>;
-  synthesizeDesign?: ReelDeps["synthesize"];
+  synthesizeDesign?(text: string, tone: string | null, policy: ReelDurationPolicy, previousSeconds?: number): ReturnType<ReelDeps["synthesize"]>;
   synthesizeSaraSample?(lines: string[]): Promise<Uint8Array>;
   store(job: RenderJob, name: string, body: Uint8Array, contentType: string): Promise<StoredArtifact>;
   fetchArtifact(url: string): Promise<Uint8Array>;
@@ -249,9 +250,10 @@ export async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelCont
     // Audio is measured, fitted to the policy and stored inside the metered call: a resume after
     // commit reuses the stored file and the stored decision.
     run: async () => {
-      const synthesize = job.designMode ? deps.synthesizeDesign : deps.synthesize;
-      if (!synthesize) throw new ReelPipelineError("REEL_DESIGN_VOICE_NOT_CONFIGURED", false);
-      const spoken = await synthesize(text, context.source.tone, policy, job.artifacts.voiceTimingRetry || job.artifacts.voiceRecovery);
+      const spoken = job.designMode
+        ? await deps.synthesizeDesign?.(text, context.source.tone, policy, job.artifacts.voiceTimingPreviousSeconds)
+        : await deps.synthesize(text, context.source.tone, policy, job.artifacts.voiceTimingRetry || job.artifacts.voiceRecovery);
+      if (!spoken) throw new ReelPipelineError("REEL_DESIGN_VOICE_NOT_CONFIGURED", false);
       const dir = mkdtempSync(join(tmpdir(), "reel-voice-"));
       try {
         const rawPath = join(dir, spoken.value.mimeType === "audio/wav" ? "voice-raw.wav" : "voice-raw.mp3");

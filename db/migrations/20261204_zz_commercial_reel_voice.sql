@@ -2,7 +2,8 @@ BEGIN;
 
 INSERT INTO public.entitlement_package_capabilities
   (package_key, package_version, capability_key, enabled, limit_type, limit_value, period_type, provider_attempt_reserve_usd)
-SELECT p.package_key, p.package_version, voice.key, p.enabled, p.limit_type, p.limit_value, p.period_type,
+SELECT p.package_key, p.package_version, voice.key, p.enabled, p.limit_type,
+       p.limit_value * CASE WHEN voice.key = 'ai.voice.tts' THEN 2 ELSE 1 END, p.period_type,
        CASE WHEN p.enabled THEN voice.reserve ELSE NULL END
 FROM public.entitlement_package_capabilities p
 CROSS JOIN (VALUES ('ai.voice.tts', 0.05), ('ai.reel.script', 0.08)) AS voice(key, reserve)
