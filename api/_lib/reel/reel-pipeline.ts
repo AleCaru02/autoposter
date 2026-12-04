@@ -339,7 +339,7 @@ async function runCinematicVisuals(job: RenderJob, deps: ReelDeps, context: Reel
   for (const index of nextSubmissions) {
     if (deps.now() + 55_000 > deadlineAt) return null;
     const quotedCostUsd = quoteFor(index);
-    const result = await deps.metered({
+    const result = await deps.metered<(typeof requests)[number]>({
       capability: cinematicCapability(quote.provider),
       costBucket: wavespeed ? undefined : "HIGGSFIELD",
       idempotencyKey: `reel-${wavespeed ? "wavespeed" : "kling"}:v1:${job.id}:${index}${job.artifacts.clipThrottleRetryIndex === index ? ":throttle" : ""}`,
