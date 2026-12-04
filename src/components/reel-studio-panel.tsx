@@ -52,7 +52,6 @@ const MISSING_LABEL: Record<string, string> = {
   REEL_ENGINE_ENABLED: "attivazione del motore Reel",
   DATABASE_URL: "database",
   OPENAI_API_KEY: "chiave OpenAI",
-  FAL_KEY: "voce italiana Sara",
   BLOB_READ_WRITE_TOKEN: "archivio video (Vercel Blob)",
 };
 
@@ -281,6 +280,18 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     }
   }
 
+  async function recoverVoice(jobId: string) {
+    setBusy(true); setError(null); setEnqueueNotice(null);
+    try {
+      const result = await api("/api/render/recover-voice", { method: "POST", body: JSON.stringify({ profileId, jobId }) });
+      if (!result.ok) throw new Error("REEL_VOICE_RECOVERY_UNAVAILABLE");
+      setEnqueueNotice("Il Reel riparte dalla voce italiana. Il copione e il tetto di spesa restano quelli del lavoro originale.");
+      await refresh().catch(() => undefined);
+    } catch {
+      setError("Non è stato possibile riprendere la voce. Aggiorna gli ultimi Reel per vedere lo stato.");
+    } finally { setBusy(false); }
+  }
+
   return <section id="reel-studio" className="panel reel-studio" aria-labelledby="reel-studio-title">
     <header className="reel-studio-header">
       <Clapperboard size={22} aria-hidden="true" />
@@ -366,6 +377,8 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
         <footer>
           <small>{new Date(job.created_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}{job.duration_seconds ? ` · ${job.duration_seconds.toFixed(1)} s` : ""} · {job.cinematic ? "costo stimato" : "costo"} {job.cost_usd.toFixed(2)} $</small>
           {job.state === "READY_FOR_REVIEW" && <NavLink className="secondary-button" to="/app/approvazioni">Rivedi e approva</NavLink>}
+          {job.state === "FAILED" && job.cinematic && /^REEL_SARA_HTTP_(401|403|404)$/.test(job.last_error_code ?? "") &&
+            <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverVoice(job.id)}>Riprendi con voce alternativa</button>}
         </footer>
       </article>)}
     </div>

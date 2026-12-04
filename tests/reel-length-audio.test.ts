@@ -171,7 +171,7 @@ assert.deepEqual(classifyRenderError("OPENAI_IMAGE_HTTP_502"), { state: "FAILED"
 const route = readFileSync(new URL("../api/render.ts", import.meta.url), "utf8");
 assert.match(route, /maxDuration: 800/);
 assert.match(route, /return res\.status\(202\)\.json\(\{ ok: true, accepted: jobId, hop \}\)/, "a continuation is accepted immediately and worked in waitUntil");
-assert.match(route, /driveRenderJob\(queued\.id, deadlineAt, 0\)/, "enqueue drives the job with in-place retries and hand-off");
+assert.match(route, /if \(queued\.created\) startReelJob\(queued\.id\)/, "enqueue drives a new job with in-place retries and hand-off");
 assert.match(route, /const previousJob = await findRequestedReelJob[\s\S]*?created: false[\s\S]*?const cinematic = wantsCinematic \? authorizeCinematicQuote/, "enqueue recovers a confirmed request before rechecking budget or provider readiness");
 assert.match(readFileSync(new URL("../db/migrations/20261115_reel_duration_policy.sql", import.meta.url), "utf8"), /reel_max_seconds - reel_min_seconds >= 5/);
 

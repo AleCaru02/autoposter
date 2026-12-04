@@ -142,6 +142,19 @@ export async function yieldRenderJob(sql: Sql, job: RenderJob, retryInSeconds = 
     where id=${job.id}::uuid and claim_token=${job.claim_token}::uuid and state='RUNNING'`;
 }
 
+export async function requeueDeniedReelVoice(sql: Sql, profileId: string, jobId: string) {
+  const rows = await sql`
+    update public.render_jobs
+    set state='QUEUED', next_attempt_at=clock_timestamp(), claim_token=null, lease_expires_at=null,
+        artifacts=artifacts || '{"voiceRecovery":true}'::jsonb, updated_at=clock_timestamp(),
+        last_error_code=null, last_error_message=null
+    where id=${jobId}::uuid and profile_id=${profileId}::uuid and state='FAILED' and step='VOICE' and kind='REEL_FACELESS'
+      and last_error_code in ('REEL_SARA_HTTP_401','REEL_SARA_HTTP_403','REEL_SARA_HTTP_404') and input ? 'cinematic'
+      and artifacts ? 'script' and not (artifacts ? 'voiceRecovery') and attempt_count < max_attempts
+    returning id::text` as unknown as Array<{ id: string }>;
+  return rows[0];
+}
+
 export function classifyRenderError(code: string) {
   if (/^(AI_BUDGET_|PROVIDER_COST_BUDGET|CAPABILITY_|AUTOPILOT_IMAGE_BUDGET|MODEL_ROUTER_BLOCKED_BUDGET)/.test(code)) return { state: "BLOCKED" as const, retryable: false };
   if (/^OPENAI_[A-Z_]+_HTTP_(400|401|403|404)$/.test(code)) return { state: "FAILED" as const, retryable: false };

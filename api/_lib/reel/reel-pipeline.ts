@@ -48,6 +48,7 @@ export type ReelArtifacts = {
   scenes?: Array<StoredArtifact & { index: number; kind?: "VIDEO" }>;
   clipRequests?: Array<{ index: number; requestId: string; expiresAt: number }>;
   voice?: ReelVoiceArtifact;
+  voiceRecovery?: true;
   video?: StoredArtifact & { probe: ReelProbe; renderMs: number; loudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb" | "lra">; narrationLoudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb">; narrationPauseSeconds?: number };
   cover?: StoredArtifact;
   qa?: { technical: "PASS" | "FAIL"; errors: string[] };
@@ -97,7 +98,7 @@ export type ReelDeps = {
     submit(input: { index: number; prompt: string; seconds: number; quote: CinematicQuote; quotedCostUsd: number }): Promise<string>;
     collect(job: RenderJob, index: number, requestId: string): Promise<StoredArtifact | null>;
   };
-  synthesize(text: string, tone: string | null, policy: ReelDurationPolicy): Promise<{
+  synthesize(text: string, tone: string | null, policy: ReelDurationPolicy, recoverVoice?: boolean): Promise<{
     value: { audio: Uint8Array; model: string; voice: string; mimeType?: "audio/wav"; matchedScript?: boolean };
     usage: TechnicalUsage[];
   }>;
@@ -227,12 +228,12 @@ export async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelCont
   const text = narrationText(script);
   const result = await deps.metered<ReelVoiceArtifact>({
     capability: "ai.voice.tts",
-    idempotencyKey: `reel-tts:v1:${job.id}`,
+    idempotencyKey: `reel-tts:v1:${job.id}${job.artifacts.voiceRecovery ? ":recovery" : ""}`,
     estimatedUsd: REEL_COST_RESERVE_USD.voice,
     // Audio is measured, fitted to the policy and stored inside the metered call: a resume after
     // commit reuses the stored file and the stored decision.
     run: async () => {
-      const spoken = await deps.synthesize(text, context.source.tone, policy);
+      const spoken = await deps.synthesize(text, context.source.tone, policy, job.artifacts.voiceRecovery);
       const dir = mkdtempSync(join(tmpdir(), "reel-voice-"));
       try {
         const rawPath = join(dir, spoken.value.mimeType === "audio/wav" ? "voice-raw.wav" : "voice-raw.mp3");

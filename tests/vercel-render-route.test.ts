@@ -17,9 +17,9 @@ function call(input: { method: string; path: string; headers?: Record<string, st
   return (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, res).then(() => captured);
 }
 
-assert.deepEqual(reelEngineReadiness({}).missing, ["REEL_ENGINE_ENABLED", "DATABASE_URL", "OPENAI_API_KEY", "FAL_KEY", "BLOB_READ_WRITE_TOKEN"]);
-assert.equal(reelEngineReadiness({ REEL_ENGINE_ENABLED: "true", DATABASE_URL: "x", OPENAI_API_KEY: "x", BLOB_READ_WRITE_TOKEN: "x" }).ready, false, "live rendering requires Sara");
+assert.deepEqual(reelEngineReadiness({}).missing, ["REEL_ENGINE_ENABLED", "DATABASE_URL", "OPENAI_API_KEY", "BLOB_READ_WRITE_TOKEN"]);
 assert.equal(reelEngineReadiness({ REEL_ENGINE_ENABLED: "TRUE", DATABASE_URL: "x", OPENAI_API_KEY: "x", FAL_KEY: "x", BLOB_READ_WRITE_TOKEN: "x" }).ready, true);
+assert.equal(reelEngineReadiness({ REEL_ENGINE_ENABLED: "true", DATABASE_URL: "x", OPENAI_API_KEY: "x", BLOB_READ_WRITE_TOKEN: "x" }).ready, true, "OpenAI fallback keeps voice available without fal");
 assert.equal(reelEngineReadiness({ REEL_ENGINE_ENABLED: "yes", DATABASE_URL: "x", OPENAI_API_KEY: "x", FAL_KEY: "x", BLOB_READ_WRITE_TOKEN: "x" }).ready, false, "only the explicit value true enables paid rendering");
 
 let r = await call({ method: "GET", path: "tick" });
