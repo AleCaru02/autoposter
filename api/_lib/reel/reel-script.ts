@@ -2,6 +2,7 @@ import { estimateTerraCostUsd } from "../openai-text.js";
 import { openAiErrorDetail } from "./openai-access.js";
 import { countWords, DEFAULT_REEL_DURATION, scriptTargets, SPOKEN_WORDS_PER_SECOND, type ReelDurationPolicy } from "./reel-duration.js";
 import { REEL_MOTION_KINDS, validMotionDirection, type ReelMotionDirection } from "./reel-motion.js";
+import { brandReelTreatment, REEL_VISUAL_DIRECTION, reelAccentWord, type ReelVisualTreatment } from "./reel-art-direction.js";
 
 /**
  * Reel scene planner. It does NOT invent a new message: it adapts an existing, already
@@ -13,7 +14,7 @@ export const REEL_SCRIPT_MODEL = "gpt-5.6-terra";
 /** Calibrated on real gpt-4o-mini-tts Italian narration (see reel-duration.ts). */
 export const ITALIAN_WORDS_PER_SECOND = SPOKEN_WORDS_PER_SECOND;
 
-export type ReelScene = { voiceover: string; visualBrief: string; motion?: ReelMotionDirection | null };
+export type ReelScene = { voiceover: string; visualBrief: string; motion?: ReelMotionDirection | null; accentWord?: string | null };
 export type ReelCreativeDirection = {
   editorial: {
     objective: string | null;
@@ -35,6 +36,7 @@ export type ReelScript = {
   hook: string;
   scenes: ReelScene[];
   continuity?: string;
+  visualTreatment?: ReelVisualTreatment;
   direction?: ReelCreativeDirection;
   cta: string;
   caption: string;
@@ -90,9 +92,10 @@ const CINEMATIC_SCRIPT_SCHEMA = {
       ...cinematicScene,
       items: {
         ...cinematicScene.items,
-        required: [...cinematicScene.items.required, "motion"],
+        required: [...cinematicScene.items.required, "motion", "accentWord"],
         properties: {
           ...cinematicScene.items.properties,
+          accentWord: { type: ["string", "null"] },
           motion: {
             anyOf: [{ type: "null" }, {
               type: "object",
@@ -183,6 +186,7 @@ export function scriptLengthInstructions(policy: Pick<ReelDurationPolicy, "minSe
 
 export function buildReelScriptPrompt(input: { source: ReelSource } & ScriptRequestOptions) {
   const policy = input.policy ?? DEFAULT_REEL_DURATION;
+  const treatment = brandReelTreatment(input.source.direction?.brand.visualStyle);
   return {
     instructions: [
       `Sei un social media manager e video editor senior italiano. Trasformi un contenuto social GIÀ SCRITTO in uno script per un Reel verticale di ${policy.minSeconds}-${policy.maxSeconds} secondi.`,
@@ -193,14 +197,19 @@ export function buildReelScriptPrompt(input: { source: ReelSource } & ScriptRequ
       input.fixedDurationSeconds ? `Il montaggio dura esattamente ${input.fixedDurationSeconds} secondi. Punta a una lettura naturale che lasci meno di un secondo al finale. Lascia il finale per un invito breve, accompagnato da un'azione che continua durante la pausa.` : "",
       "Se la fonte è lunga, seleziona i punti più utili invece di comprimerli tutti: meglio meno concetti detti bene.",
       "Costruisci la progressione del montaggio con apertura, prova visiva e conseguenza. Ogni scena mostra un'informazione nuova. Mantieni gli elementi ricorrenti e fai avanzare gesto, inquadratura o stato dell'oggetto. Quando la voce spiega una scelta, il fotogramma mostra il dettaglio che la giustifica.",
+      "Fai avanzare voce e immagini insieme. Apri su un fatto, una domanda o un contrasto immediatamente visibile. Posiziona le rivelazioni al momento in cui vengono pronunciate. Una scena può contenere più azioni concatenate, come selezione, risposta e conferma.",
       "Lingua: italiano contemporaneo parlato. Alterna frasi brevi e medie, usa virgole per il respiro e parole familiari. Scrivi i numeri e le sigle come si pronunciano. Evita ellissi, pause teatrali e sequenze difficili da articolare. Niente premesse da presentatore, slogan generici, indicazioni di recitazione, emoji o hashtag nel voiceover.",
       "Ogni visualBrief deve indicare come il gesto funziona nella realtà: orientamento e punto di contatto degli oggetti, anatomia, vestiti continui e posizione della mano prima e dopo l'azione. Se il gesto è complesso, mostrane un solo passaggio leggibile per scena.",
       "Regola critica: usa SOLO informazioni presenti nel contenuto sorgente. Non aggiungere numeri, prezzi, percentuali, risultati, recensioni, testimonianze, casi studio, nomi di clienti, esperienze personali o promesse non presenti nella fonte.",
-      input.cinematic ? "continuity: in massimo 320 caratteri descrivi la stessa ambientazione, gli oggetti ricorrenti e i materiali, il colore e la direzione della luce che tutte le riprese devono condividere. Usa dettagli fisici riconoscibili. Le scene formano una sequenza: il risultato di una ripresa prepara l'azione della successiva." : "",
+      input.cinematic ? [
+        `Il profilo usa sempre la stessa direzione visiva. ${REEL_VISUAL_DIRECTION[treatment].planning}`,
+        "continuity: in massimo 320 caratteri fissa stile di disegno, palette, fondale, scala e forme ricorrenti. Il risultato di una ripresa prepara l'azione della successiva.",
+        "accentWord: scegli una parola chiave già presente nella battuta di questa scena per evidenziarla nel sottotitolo, oppure null.",
+      ].join("\n") : "",
       input.cinematic
-        ? "visualBrief: dirigi una ripresa video verticale 9:16. In ogni scena mostra una causa e una conseguenza fisica leggibili anche a volume spento: una mano tocca un oggetto e questo risponde, un meccanismo cambia stato oppure due oggetti entrano in relazione. Specifica azione iniziale e risultato, scala dell'inquadratura, luce, posizione e raccordo. Parti subito con l'azione. Alterna macro, campo medio e contesto. Mantieni materiali e luce coerenti. Nessun volto riconoscibile, logo, scritta o schermata finta."
+        ? "visualBrief: dirigi un'animazione verticale 9:16. Specifica stato iniziale, quale elemento si muove, cosa tocca o modifica, stato finale e raccordo. Inizia con azione visibile. Mostra la conseguenza abbastanza a lungo per leggerla. Tieni il soggetto lontano dai bordi e dallo spazio dei sottotitoli. Nessun volto riconoscibile, logo, scritta, watermark o numero dipinto nel video."
         : "visualBrief: dirigi una foto verticale 9:16 per scena. Alterna scala, punto di vista e soggetto, mantenendo la stessa luce e palette. Ogni immagine deve aggiungere un dettaglio al racconto. Nessun volto riconoscibile, logo o testo.",
-      input.cinematic ? "motion: in due o tre scene scegli una reazione grafica disegnata in montaggio. TOUCH sul punto del gesto, LINK fra due oggetti fisici o CONFIRM quando il processo si chiude. Usa null dove non serve. at è una frazione temporale della scena in cui succede l'azione. x/y e targetX/targetY sono posizioni normalizzate del fotogramma con origine in alto a sinistra. Per TOUCH e CONFIRM ripeti x/y nei campi target. Per LINK indica due punti separati. Indica nel visualBrief dove e quando agiscono mano e oggetti, tenendoli in quella zona al momento dell'effetto. I simboli vengono disegnati dopo, usa solo soggetti fisici nel visualBrief." : "",
+      input.cinematic ? "motion: in due o tre scene scegli una reazione grafica disegnata in montaggio. TOUCH per una selezione, LINK per un flusso tra due punti, COMPARE per mettere in evidenza due alternative affiancate, CONFIRM per un cambio di stato riuscito. Usa null dove non serve. at indica la frazione di scena del gesto o della rivelazione. x/y e targetX/targetY sono coordinate normalizzate dall'alto a sinistra. Per TOUCH e CONFIRM ripeti x/y nei campi target. Per LINK e COMPARE indica due punti ben distinti; per COMPARE scegli lo stesso livello verticale. Indica nel visualBrief dove e quando si muovono gli elementi; i simboli saranno disegnati durante il montaggio." : "",
       "caption: caption Instagram per il Reel (max 1200 caratteri) coerente con lo script; hashtags: massimo 5, pertinenti, senza #. coverText: titolo di copertina di massimo 6 parole.",
       "Restituisci solo JSON conforme allo schema.",
       ...(input.feedback ? [`CORREZIONE RICHIESTA: ${input.feedback}`] : []),
@@ -236,6 +245,10 @@ export async function generateReelScript(input: { apiKey: string; source: ReelSo
   const text = outputText(body);
   if (!text) throw new Error("OPENAI_REEL_SCRIPT_EMPTY");
   const script = JSON.parse(text) as ReelScript;
+  if (input.cinematic) {
+    script.visualTreatment = brandReelTreatment(input.source.direction?.brand.visualStyle);
+    for (const scene of script.scenes) scene.accentWord = reelAccentWord(scene.accentWord, scene.voiceover) ?? null;
+  }
   script.hashtags = script.hashtags.map((tag) => tag.replace(/^#/, "").trim()).filter(Boolean).slice(0, 5);
   const usage = body.usage && typeof body.usage === "object" ? body.usage as Record<string, unknown> : {};
   const inputTokens = Number(usage.input_tokens ?? 0) || 0;

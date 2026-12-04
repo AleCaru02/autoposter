@@ -23,6 +23,8 @@ assert.equal(cues.join(" "), narration.replace(/\s+/g, " "), "i sottotitoli devo
 assert.ok(cues.every((cue) => wrapCaptionLines(cue).length <= 2));
 const captionPng = await renderCaptionPng("Perché è così importante?");
 assert.deepEqual([...captionPng.slice(0, 4)], [137, 80, 78, 71], "caption overlay is a PNG");
+assert.notDeepEqual(await renderCaptionPng("Perché è così importante?", { accentWord: "Perché" }), captionPng);
+assert.deepEqual(await renderCaptionPng("Perché è così importante?", { accentWord: "35%" }), captionPng);
 const timed = timeCaptionCues(cues, 9.4);
 assert.equal(timed[0].start, 0.1);
 assert.ok(Math.abs(timed[timed.length - 1].end - 9.4) < 0.01, "l'ultimo sottotitolo termina con la narrazione");

@@ -323,7 +323,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       <label>Come vuoi creare il video?
         <select value={reelKind} onChange={(event) => { setSelectedMode(event.target.value as ReelMode); setError(null); setEnqueueNotice(null); }} disabled={busy}>
           <option value="LOCAL">Montaggio sul PC</option>
-          <option value="CINEMATIC" disabled={!engine?.ready || !defaultCinematicDuration}>Cinematografico AI</option>
+          <option value="CINEMATIC" disabled={!engine?.ready || !defaultCinematicDuration}>Animazione AI · Genera online</option>
           {engine?.dryRunAvailable && <option value="REEL_FACELESS" disabled={!engine?.ready}>Prova tecnica a costo zero</option>}
           <option value="REEL_AVATAR" disabled={!engine?.ready || !avatarReady || !engine?.dryRunAvailable}>Con il mio avatar · anteprima simulata{avatarReady ? "" : " (configura l'avatar)"}</option>
         </select>
@@ -357,7 +357,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       </button>
       {localNotice && <p role="status">{localNotice} <NavLink to="/app/approvazioni">Apri Revisioni</NavLink></p>}
     </div>}
-    {cinematic && <p className="field-help reel-feedback">Il tetto include riprese, voce e sceneggiatura nel budget AI dell’attività.</p>}
+    {cinematic && <p className="field-help reel-feedback">L’animazione segue lo stile del brand anche nei prossimi Reel. Il tetto include animazioni, voce e sceneggiatura.</p>}
     {enqueueNotice && <p className="reel-request-confirmed" role="status">{enqueueNotice}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
 
