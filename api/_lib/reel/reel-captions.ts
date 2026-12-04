@@ -208,7 +208,18 @@ export async function renderCaptionPng(text: string, style: CaptionStyle = {}): 
     + `<text text-anchor="middle" font-family="Inter" font-size="${fontSize}" font-weight="700" fill="${textColor}">${tspans}</text></svg>`;
   const options = { font: { fontBuffers: [fonts.regular, fonts.bold], defaultFontFamily: "Inter", loadSystemFonts: false }, textRendering: 2 as const, shapeRendering: 2 as const };
   // Fail closed: a caption panel without visible glyphs must never reach a published Reel.
-  const textOnly = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="${REEL_WIDTH}" height="${REEL_HEIGHT}"><text text-anchor="middle" font-family="Inter" font-size="${fontSize}" font-weight="700" fill="#000000">${tspans}</text></svg>`, options).render();
-  if (countPaintedPixels(textOnly.pixels) < text.replace(/\s/g, "").length * 40) throw new Error("CAPTION_TEXT_NOT_RENDERED");
-  return new Resvg(svg, options).render().asPng();
+  const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="${REEL_WIDTH}" height="${REEL_HEIGHT}"><text text-anchor="middle" font-family="Inter" font-size="${fontSize}" font-weight="700" fill="#000000">${tspans}</text></svg>`;
+  const textRenderer = new Resvg(markup, options);
+  try {
+    const textOnly = textRenderer.render();
+    try {
+      if (countPaintedPixels(textOnly.pixels) < text.replace(/\s/g, "").length * 40) throw new Error("CAPTION_TEXT_NOT_RENDERED");
+    } finally { textOnly.free(); }
+  } finally { textRenderer.free(); }
+  const panelRenderer = new Resvg(svg, options);
+  try {
+    const panel = panelRenderer.render();
+    try { return panel.asPng(); }
+    finally { panel.free(); }
+  } finally { panelRenderer.free(); }
 }

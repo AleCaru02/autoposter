@@ -27,6 +27,7 @@ type RenderJobView = {
   kind?: "REEL_FACELESS" | "REEL_AVATAR";
   cinematic?: boolean;
   design_mode?: "OPENAI" | "COMPARE" | null;
+  render_lease_expired?: boolean;
   voice_timing_retry_exhausted?: boolean;
   clip_retry_exhausted?: boolean;
 };
@@ -393,7 +394,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
         <footer>
           <small>{new Date(job.created_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}{job.duration_seconds ? ` · ${job.duration_seconds.toFixed(1)} s` : ""} · {job.design_mode ? "API OpenAI" : job.cinematic ? "costo stimato" : "costo"} {job.cost_usd.toFixed(job.design_mode ? 4 : 2)} $</small>
           {job.state === "READY_FOR_REVIEW" && <NavLink className="secondary-button" to="/app/approvazioni">Rivedi e approva</NavLink>}
-          {job.state === "QUEUED" && job.steps_completed > 0 &&
+          {((job.state === "QUEUED" && job.steps_completed > 0) || job.render_lease_expired) &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "resume")}>Continua elaborazione</button>}
           {job.state === "FAILED" && job.cinematic && (/^REEL_SARA_HTTP_(401|403|404)$/.test(job.last_error_code ?? "") ||
             (job.last_error_code === "REEL_VOICE_TOO_LONG" && !job.voice_timing_retry_exhausted)) &&

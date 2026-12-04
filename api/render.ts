@@ -4,7 +4,7 @@ import { neon } from "@neondatabase/serverless";
 import { waitUntil } from "@vercel/functions";
 import { handleUploadPresigned, type HandleUploadPresignedBody } from "@vercel/blob/client";
 import { advanceRenderJob, ReelPipelineError } from "./_lib/reel/reel-pipeline.js";
-import { claimDueRenderJobs, claimRenderJob, classifyRenderError, enqueueReelJob, failRenderJob, findRequestedReelJob, listRenderJobs, requeueDeniedReelVoice, requeueInterruptedReelClips, requeueReelReview, yieldRenderJob } from "./_lib/reel/render-jobs.js";
+import { claimDueRenderJobs, claimRenderJob, classifyRenderError, enqueueReelJob, failRenderJob, findRequestedReelJob, listRenderJobs, requeueDeniedReelVoice, requeueExpiredDesignRender, requeueInterruptedReelClips, requeueReelReview, yieldRenderJob } from "./_lib/reel/render-jobs.js";
 import { createReelRuntime, loadReelContext } from "./_lib/reel/reel-runtime.js";
 import { reelStorageConfigured } from "./_lib/reel/reel-storage.js";
 import { importLocalReel, signLocalReelUpload } from "./_lib/reel/local-reel-import.js";
@@ -319,6 +319,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const jobId = String(req.body?.jobId ?? "");
       if (!UUID.test(jobId)) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
       const sql = neon(process.env.DATABASE_URL!);
+      await requeueExpiredDesignRender(sql, profileId, jobId);
       const [job] = await sql`
         select id from public.render_jobs
         where id=${jobId}::uuid and profile_id=${profileId}::uuid and state='QUEUED'`;
