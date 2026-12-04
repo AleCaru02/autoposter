@@ -1,5 +1,5 @@
 import WebSocket from "ws";
-import { narrationDirection } from "./openai-tts.js";
+import { narrationDirection, narrationWords } from "./openai-tts.js";
 
 export const REALTIME_NARRATION_MODEL = "gpt-realtime-2.1-mini";
 export const ITALIAN_NARRATION_MODEL = "gpt-realtime-2.1";
@@ -20,11 +20,6 @@ type Event = {
   response?: { id?: string; status?: string; usage?: Usage; output?: Array<{ content?: Array<{ type?: string; transcript?: string }> }> };
 };
 type Connector = (url: string, options: WebSocket.ClientOptions) => Pick<WebSocket, "on" | "send" | "terminate">;
-
-function comparable(text: string) {
-  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/['’]/g, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-}
 
 function wav(pcm: Buffer) {
   const header = Buffer.alloc(44);
@@ -109,7 +104,7 @@ export function synthesizeRealtimeNarration(input: { apiKey: string; text: strin
         ? Number(((inputTokens * rates.input + detail.text_tokens! * rates.text + detail.audio_tokens! * rates.audio) / 1_000_000).toFixed(6))
         : input.italianDirection ? ITALIAN_VOICE_RESERVE_USD : 0.05;
       clearTimeout(timeout);
-      resolve({ audio: wav(Buffer.concat(chunks, bytes)), model, voice, matchedScript: comparable(transcript) === comparable(text),
+      resolve({ audio: wav(Buffer.concat(chunks, bytes)), model, voice, matchedScript: narrationWords(transcript) === narrationWords(text),
         requestId: response.id ?? null, usage: { inputTokens, outputTokens, costUsd, costBasis: measured ? "OPENAI_REALTIME_TOKENS" : "RESERVED_UPPER_ESTIMATE" } });
       socket.terminate();
     });

@@ -25,7 +25,7 @@ import { authorizeCinematicQuote, cinematicCapability, cinematicConfig, cinemati
 import { normalizeDurationPolicy, resolveDurationPolicy } from "./_lib/reel/reel-duration.js";
 import { EntitlementUsageService } from "./_lib/entitlement-usage.js";
 import { ActivityBudgetEngine } from "./_lib/activity-budget.js";
-import { DEFAULT_DESIGN_NARRATOR, DESIGN_ITALIAN_DURATION, DESIGN_ITALIAN_REEL_CAP_USD, DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION, DESIGN_VOICE_TRIAL_CAP_USD } from "./_lib/reel/reel-design.js";
+import { DEFAULT_DESIGN_NARRATOR, DESIGN_CORAL_TRIAL_CAP_USD, DESIGN_ITALIAN_DURATION, DESIGN_ITALIAN_REEL_CAP_USD, DESIGN_REEL_CAP_USD, DESIGN_REEL_DURATION, DESIGN_VOICE_TRIAL_CAP_USD } from "./_lib/reel/reel-design.js";
 
 // Pro + Fluid compute: one invocation can finish a whole Reel (script, voice, 6 stills, render).
 export const config = { maxDuration: 800 };
@@ -314,29 +314,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         designQuote: readiness.ready && designScript.allowed && (DEFAULT_DESIGN_NARRATOR === "SARA" || designVoice.allowed) ? DESIGN_REEL_CAP_USD : null }, jobs });
     }
 
-    if (path === "voice-trial") {
+    if (path === "voice-trial" || path === "coral-trial") {
       if (req.method !== "POST") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
       if (!readiness.ready) return res.status(409).json({ error: "REEL_ENGINE_NOT_CONFIGURED", missing: readiness.missing });
       const jobId = String(req.body?.jobId ?? "");
       if (!UUID.test(jobId)) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
-      if (req.body?.approvedMaxCostUsd !== DESIGN_VOICE_TRIAL_CAP_USD) return res.status(409).json({ error: "REEL_CINEMATIC_BUDGET_NOT_APPROVED" });
+      const coralTrial = path === "coral-trial";
+      const approvedCap = coralTrial ? DESIGN_CORAL_TRIAL_CAP_USD : DESIGN_VOICE_TRIAL_CAP_USD;
+      if (req.body?.approvedMaxCostUsd !== approvedCap) return res.status(409).json({ error: "REEL_CINEMATIC_BUDGET_NOT_APPROVED" });
       const databaseUrl = process.env.DATABASE_URL!;
       const sql = neon(databaseUrl);
-      const source = await voiceTrialSource(sql, profileId, jobId);
+      const source = await voiceTrialSource(sql, profileId, jobId, coralTrial);
       if (!source) return res.status(409).json({ error: "REEL_VOICE_TRIAL_SOURCE_UNAVAILABLE" });
-      const request = { profileId, sourceVariantId: source.source_variant_id, requestId: jobId };
+      const request = { profileId, sourceVariantId: source.source_variant_id, requestId: jobId, coralTrial };
       const existing = await findRequestedReelJob(sql, request);
       if (existing) return res.status(202).json({ jobId: existing.id, state: existing.state, created: false });
       const entitlement = new EntitlementUsageService(databaseUrl);
       const [voice, assessment] = await Promise.all([
-        entitlement.canUseCapability(profileId, "ai.voice.tts"), entitlement.canUseCapability(profileId, "ai.content.generate_text"),
+        entitlement.canUseCapability(profileId, "ai.voice.tts"), coralTrial ? null : entitlement.canUseCapability(profileId, "ai.content.generate_text"),
       ]);
-      if (!voice.allowed || !assessment.allowed) return res.status(409).json({ error: "CAPABILITY_REEL_MONTHLY_LIMIT" });
+      if (!voice.allowed || assessment?.allowed === false) return res.status(409).json({ error: "CAPABILITY_REEL_MONTHLY_LIMIT" });
       const funding = await new ActivityBudgetEngine(databaseUrl).preflight({
-        profileId, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: DESIGN_VOICE_TRIAL_CAP_USD, costBucket: "OTHER_AI",
+        profileId, task: "COPY_FINAL", importance: "STANDARD", projectedOperationCostUsd: approvedCap, costBucket: "OTHER_AI",
       });
       if (!funding.allowed) return res.status(409).json({ error: funding.reason ?? "AI_BUDGET_HARD_STOP" });
-      const trial = await enqueueReelJob(sql, { ...request, requestedBy: access.ownerId, duration: DESIGN_REEL_DURATION, designMode: "COMPARE", voiceTrial: source.artifacts });
+      const trial = await enqueueReelJob(sql, { ...request, requestedBy: access.ownerId, duration: coralTrial ? DESIGN_ITALIAN_DURATION : DESIGN_REEL_DURATION, designMode: "COMPARE", voiceTrial: source.artifacts });
       if (trial.created) startReelJob(trial.id);
       return res.status(202).json({ jobId: trial.id, state: trial.state, created: trial.created });
     }

@@ -30,6 +30,7 @@ type RenderJobView = {
   design_narrator?: string | null;
   voice_trial?: boolean;
   voice_trial_available?: boolean;
+  coral_trial_available?: boolean;
   voice_trial_fit_available?: boolean;
   audio_level_repair_available?: boolean;
   render_lease_expired?: boolean;
@@ -296,10 +297,11 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     }
   }
 
-  async function startVoiceTrial(jobId: string) {
+  async function startVoiceTrial(jobId: string, coral = false) {
     setBusy(true); setError(null); setEnqueueNotice(null);
     try {
-      const result = await api("/api/render/voice-trial", { method: "POST", body: JSON.stringify({ profileId, jobId, approvedMaxCostUsd: 0.12 }) });
+      const path = coral ? "coral-trial" : "voice-trial";
+      const result = await api(`/api/render/${path}`, { method: "POST", body: JSON.stringify({ profileId, jobId, approvedMaxCostUsd: coral ? 0.16 : 0.12 }) });
       if (!result.ok) throw new Error(errorMessage(String(result.body.error ?? "")));
       setEnqueueNotice(result.body.created === false ? "La prova è già negli ultimi Reel." : "Prova avviata sul copione originale. Troverai il confronto in Revisione.");
       await refresh().catch(() => undefined);
@@ -414,7 +416,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
           <div className="reel-progress-bar"><span style={{ width: `${(job.steps_completed / job.steps_total) * 100}%` }} /></div>
           <small>Step {Math.min(job.steps_completed + 1, job.steps_total)} di {job.steps_total} · {STEP_LABEL[job.step] ?? job.step}</small>
         </div>}
-        {job.voice_trial && <p>Prova OpenAI Realtime e Sara</p>}
+        {job.voice_trial && <p>{job.design_narrator === "CORAL" ? "Prova Coral e Sara" : "Prova OpenAI Realtime e Sara"}</p>}
         {(job.state === "FAILED" || job.state === "BLOCKED") && <p className="manual-warning">{errorMessage(job.last_error_code)}</p>}
         {job.video_url && <ReelVideo className="reel-player" profileId={profileId} src={job.video_url} poster={job.cover_url} />}
         <footer>
@@ -422,6 +424,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
           {job.state === "READY_FOR_REVIEW" && <NavLink className="secondary-button" to="/app/approvazioni">Rivedi e approva</NavLink>}
           {job.audio_level_repair_available && <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "audio-level")}>Regola il volume e riprendi</button>}
           {job.voice_trial_available && <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void startVoiceTrial(job.id)}>Prova OpenAI Realtime · max 0,12 USD</button>}
+          {job.coral_trial_available && <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void startVoiceTrial(job.id, true)}>Prova Coral sullo stesso Reel · max 0,16 USD</button>}
           {((job.state === "QUEUED" && job.steps_completed > 0) || job.render_lease_expired) &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "resume")}>Continua elaborazione</button>}
           {job.state === "FAILED" && job.cinematic && (/^REEL_SARA_HTTP_(401|403|404)$/.test(job.last_error_code ?? "") ||
@@ -429,7 +432,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice")}>{job.last_error_code === "REEL_VOICE_TOO_LONG" ? "Riprova con voce più breve" : "Riprendi con voce alternativa"}</button>}
           {job.voice_trial_fit_available && <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice-audio")}>Adatta la traccia Realtime già generata</button>}
           {job.state === "FAILED" && job.design_mode && !job.voice_trial_fit_available && !job.voice_timing_retry_exhausted && (/^REEL_VOICE_(TOO_LONG|TOO_SHORT|PAUSE_TOO_LONG)$/.test(job.last_error_code ?? "") || ((job.voice_trial || job.design_narrator === "ITALIAN") && job.last_error_code === "REEL_VOICE_SCRIPT_MISMATCH")) &&
-            <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice")}>{job.last_error_code === "REEL_VOICE_SCRIPT_MISMATCH" ? "Riprova lo stesso copione" : job.design_narrator === "ITALIAN" ? "Adatta il ritmo della voce" : "Adatta la voce a 30 secondi"}</button>}
+            <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice")}>{job.last_error_code === "REEL_VOICE_SCRIPT_MISMATCH" ? "Riprova lo stesso copione" : job.design_narrator === "ITALIAN" || job.design_narrator === "CORAL" ? "Adatta il ritmo della voce" : "Adatta la voce a 30 secondi"}</button>}
           {job.state === "FAILED" && job.cinematic && /^(REEL_WAVESPEED_HTTP_429|REEL_CINEMATIC_MEDIA_HOST_UNTRUSTED)$/.test(job.last_error_code ?? "") && !job.clip_retry_exhausted &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "clips")}>Riprendi le clip</button>}
           {job.state === "FAILED" && job.step === "DONE" && job.last_error_code === "REEL_SARA_REQUIRED" &&

@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { fixedNarrationSpeed, synthesizeNarration } from "../api/_lib/reel/openai-tts.js";
 import { ITALIAN_NARRATION_MODEL, REALTIME_NARRATION_MODEL, reelUsesRealtimeVoice, synthesizeRealtimeNarration } from "../api/_lib/reel/openai-realtime-voice.js";
 import { assessItalianNarration } from "../api/_lib/reel/reel-voice-comparison.js";
+import { CORAL_NARRATION_MODEL, synthesizeCoralNarration } from "../api/_lib/reel/openai-audio-narration.js";
 
 const script = "Test isolato della voce italiana, senza chiamate al provider.";
 const fetchFailure = (code: string) => new TypeError("fetch failed", { cause: Object.assign(new Error("network fixture"), { code }) });
@@ -96,5 +97,19 @@ assert.equal((await realtimeFixture("Testo diverso dal copione.")).matchedScript
 const italian = await realtimeFixture(script, true);
 assert.equal(italian.matchedScript, true);
 assert.equal(italian.usage.costUsd, 0.00632);
+
+const coralWav = Buffer.alloc(2400);
+coralWav.write("RIFF", 0);
+coralWav.write("WAVE", 8);
+const coral = await synthesizeCoralNarration({ apiKey: "test-key", text: script, targetSeconds: 31, fetcher: async (_url, init) => {
+  const body = JSON.parse(String(init?.body));
+  assert.equal(body.model, CORAL_NARRATION_MODEL);
+  assert.equal(body.audio.voice, "coral");
+  assert.equal(body.messages[1].content, script);
+  return Response.json({ choices: [{ finish_reason: "stop", message: { audio: { data: coralWav.toString("base64"), transcript: script } } }],
+    usage: { prompt_tokens: 200, completion_tokens: 690, completion_tokens_details: { audio_tokens: 680 } } });
+} });
+assert.equal(coral.value.matchedScript, true);
+assert.equal(coral.usage[0].costUsd, 0.04412);
 
 console.log("Reel voice transport: PASS (one safe connection retry, no ambiguous retry)");
