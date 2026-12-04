@@ -27,6 +27,7 @@ type RenderJobView = {
   kind?: "REEL_FACELESS" | "REEL_AVATAR";
   cinematic?: boolean;
   design_mode?: "OPENAI" | "COMPARE" | null;
+  design_narrator?: string | null;
   voice_trial?: boolean;
   voice_trial_available?: boolean;
   voice_trial_fit_available?: boolean;
@@ -41,7 +42,7 @@ const CINEMATIC_STATUS = {
   MONTHLY_LIMIT: "Hai raggiunto la quota mensile di Reel o clip AI.",
   QUOTE: "Il preventivo delle clip supera il limite configurato per Reel.",
 };
-type Engine = { ready: boolean; missing: string[]; unavailable?: boolean; dryRunAvailable?: boolean; designQuote?: number | null; designNarrator?: string; designRealtimeAvailable?: boolean; cinematicQuotes?: Record<string, number>; cinematicUnavailable?: keyof typeof CINEMATIC_STATUS | null };
+type Engine = { ready: boolean; missing: string[]; unavailable?: boolean; dryRunAvailable?: boolean; designQuote?: number | null; designNarrator?: string; designRealtimeAvailable?: boolean; designComparisonQuote?: number; cinematicQuotes?: Record<string, number>; cinematicUnavailable?: keyof typeof CINEMATIC_STATUS | null };
 type ReelMode = "LOCAL" | "DESIGN" | "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
 
 /** Duration presets for a single Reel; "" keeps the profile default (30–60 s if not set). */
@@ -171,8 +172,11 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   const designed = reelKind === "DESIGN";
   const local = reelKind === "LOCAL";
   const cinematic = reelKind === "CINEMATIC";
-  const effectiveDuration = designed ? "30-30" : cinematic ? (quotes?.[durationKey] ? durationKey : defaultCinematicDuration ?? "") : durationKey === "30-30" ? "" : durationKey;
-  const approvedMaxCostUsd = designed ? engine?.designQuote : cinematic ? quotes?.[effectiveDuration] : undefined;
+  const useVoiceComparison = compareSara && engine?.designRealtimeAvailable !== false;
+  const designDuration = useVoiceComparison ? "30-40" : "30-30";
+  const effectiveDuration = designed ? designDuration : cinematic ? (quotes?.[durationKey] ? durationKey : defaultCinematicDuration ?? "") : durationKey === "30-30" ? "" : durationKey;
+  const designQuote = useVoiceComparison ? engine?.designComparisonQuote ?? engine?.designQuote : engine?.designQuote;
+  const approvedMaxCostUsd = designed ? engine?.designQuote && designQuote : cinematic ? quotes?.[effectiveDuration] : undefined;
   const costLabel = approvedMaxCostUsd?.toLocaleString("it-IT", { style: "currency", currency: "USD" });
   const selectedSource = sources.find((source) => source.id === sourceId);
   const localStorageMissing = engine?.missing.includes("BLOB_READ_WRITE_TOKEN") === true;
@@ -255,7 +259,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     const preset = DURATION_PRESETS[effectiveDuration];
     const duration = preset?.minSeconds && preset.maxSeconds ? { minSeconds: preset.minSeconds, maxSeconds: preset.maxSeconds } : undefined;
     const avatar = reelKind === "REEL_AVATAR";
-    const designMode = designed ? compareSara && engine?.designRealtimeAvailable !== false ? "COMPARE" : "OPENAI" : undefined;
+    const designMode = designed ? useVoiceComparison ? "COMPARE" : "OPENAI" : undefined;
     const key = `post-automatici:reel:${profileId}:${sourceId}:${reelKind}:${effectiveDuration}:${designMode ?? ""}`;
     let requestId = pendingEnqueues.current.get(key);
     try { requestId ??= sessionStorage.getItem(key) ?? undefined; } catch { /* in-memory retry remains available */ }
@@ -355,7 +359,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       </label>
       <label>Durata
         <select value={effectiveDuration} onChange={(event) => setDurationKey(event.target.value)} disabled={busy || designed || (!local && !engine?.ready) || (cinematic && !defaultCinematicDuration)}>
-          {Object.entries(DURATION_PRESETS).filter(([key]) => designed ? key === "30-30" : cinematic ? quotes?.[key] : key !== "30-30").map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
+          {Object.entries(DURATION_PRESETS).filter(([key]) => designed ? key === designDuration : cinematic ? quotes?.[key] : key !== "30-30").map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
         </select>
       </label>
       {local ? <button className="primary-button" type="button" onClick={() => void downloadLocalBrief()} disabled={!sourceId || sourcesState !== "ready" || busy}>
@@ -386,8 +390,8 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     {designed && <>
       {engine?.designNarrator === "SARA" && <p className="field-help reel-feedback">Voce predefinita · Sara</p>}
       <label className="field-help reel-feedback">
-        <input type="checkbox" checked={compareSara && engine?.designRealtimeAvailable !== false} onChange={(event) => setCompareSara(event.target.checked)} disabled={busy || engine?.designRealtimeAvailable === false}/>
-        Confronta OpenAI Realtime e Sara in Revisione. La prova include una voce OpenAI a consumo.
+        <input type="checkbox" checked={useVoiceComparison} onChange={(event) => setCompareSara(event.target.checked)} disabled={busy || engine?.designRealtimeAvailable === false}/>
+        Prova la voce italiana Cedar e confrontala con Sara in Revisione.
       </label>
     </>}
     {enqueueNotice && <p className="reel-request-confirmed" role="status">{enqueueNotice}</p>}
@@ -421,8 +425,8 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
             (job.last_error_code === "REEL_VOICE_TOO_LONG" && !job.voice_timing_retry_exhausted)) &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice")}>{job.last_error_code === "REEL_VOICE_TOO_LONG" ? "Riprova con voce più breve" : "Riprendi con voce alternativa"}</button>}
           {job.voice_trial_fit_available && <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice-audio")}>Adatta la traccia Realtime già generata</button>}
-          {job.state === "FAILED" && job.design_mode && !job.voice_trial_fit_available && !job.voice_timing_retry_exhausted && (/^REEL_VOICE_(TOO_LONG|TOO_SHORT|PAUSE_TOO_LONG)$/.test(job.last_error_code ?? "") || (job.voice_trial && job.last_error_code === "REEL_VOICE_SCRIPT_MISMATCH")) &&
-            <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice")}>{job.last_error_code === "REEL_VOICE_SCRIPT_MISMATCH" ? "Riprova lo stesso copione" : "Adatta la voce a 30 secondi"}</button>}
+          {job.state === "FAILED" && job.design_mode && !job.voice_trial_fit_available && !job.voice_timing_retry_exhausted && (/^REEL_VOICE_(TOO_LONG|TOO_SHORT|PAUSE_TOO_LONG)$/.test(job.last_error_code ?? "") || ((job.voice_trial || job.design_narrator === "ITALIAN") && job.last_error_code === "REEL_VOICE_SCRIPT_MISMATCH")) &&
+            <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice")}>{job.last_error_code === "REEL_VOICE_SCRIPT_MISMATCH" ? "Riprova lo stesso copione" : job.design_narrator === "ITALIAN" ? "Adatta il ritmo della voce" : "Adatta la voce a 30 secondi"}</button>}
           {job.state === "FAILED" && job.cinematic && /^(REEL_WAVESPEED_HTTP_429|REEL_CINEMATIC_MEDIA_HOST_UNTRUSTED)$/.test(job.last_error_code ?? "") && !job.clip_retry_exhausted &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "clips")}>Riprendi le clip</button>}
           {job.state === "FAILED" && job.step === "DONE" && job.last_error_code === "REEL_SARA_REQUIRED" &&

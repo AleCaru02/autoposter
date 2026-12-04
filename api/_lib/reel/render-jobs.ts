@@ -1,6 +1,6 @@
 import { neon } from "@neondatabase/serverless";
 import { isSupportedReelVoice, type RenderJob, type ReelArtifacts, type ReelStep, type ReelContext } from "./reel-pipeline.js";
-import { REALTIME_NARRATION_MODEL } from "./openai-realtime-voice.js";
+import { ITALIAN_NARRATION_MODEL, REALTIME_NARRATION_MODEL } from "./openai-realtime-voice.js";
 import { normalizeDurationPolicy, resolveDurationPolicy, type ReelDurationPolicy } from "./reel-duration.js";
 import { readCinematicQuote, type CinematicQuote } from "./reel-cinematic.js";
 import { DEFAULT_DESIGN_NARRATOR } from "./reel-design.js";
@@ -45,7 +45,7 @@ function toJob(row: JobRow): RenderJob {
     duration: inputDuration(row.input),
     cinematic: readCinematicQuote((row.input as { cinematic?: unknown } | null)?.cinematic),
     designMode: designMode === "OPENAI" || designMode === "COMPARE" ? designMode : undefined,
-    designNarrator: designNarrator === "REALTIME" || designNarrator === "SARA" ? designNarrator : undefined,
+    designNarrator: designNarrator === "REALTIME" || designNarrator === "SARA" || designNarrator === "ITALIAN" ? designNarrator : undefined,
     voiceTrial: (row.input as { voiceTrial?: unknown } | null)?.voiceTrial === true,
     kind: row.kind === "REEL_AVATAR" ? "REEL_AVATAR" : "REEL_FACELESS",
   };
@@ -72,7 +72,7 @@ export async function voiceTrialSource(sql: Sql, profileId: string, jobId: strin
     select source_variant_id::text, jsonb_build_object('script', artifacts->'script', 'saraSample', artifacts->'saraSample') as artifacts
     from public.render_jobs
     where id=${jobId}::uuid and profile_id=${profileId}::uuid and state='READY_FOR_REVIEW' and kind='REEL_FACELESS'
-      and input->>'designMode'='COMPARE' and not (input ? 'voiceTrial') and artifacts->'voice'->>'model'<>${REALTIME_NARRATION_MODEL}
+      and input->>'designMode'='COMPARE' and not (input ? 'voiceTrial') and artifacts->'voice'->>'model' not in (${REALTIME_NARRATION_MODEL},${ITALIAN_NARRATION_MODEL})
       and jsonb_typeof(artifacts->'script')='object' and jsonb_typeof(artifacts->'saraSample')='object'` as unknown as
     Array<{ source_variant_id: string; artifacts: Pick<ReelArtifacts, "script" | "saraSample"> }>;
   return source?.source_variant_id && source.artifacts.script && source.artifacts.saraSample ? source : null;
@@ -112,7 +112,7 @@ export async function enqueueReelJob(sql: Sql, input: ReelRequest & { requestedB
     select count(*)::int as count from public.render_jobs
     where profile_id=${input.profileId}::uuid and state in ('QUEUED','RUNNING')` as unknown as Array<{ count: number }>;
   if ((active[0]?.count ?? 0) >= 3) throw new Error("REEL_QUEUE_FULL");
-  const designNarrator = input.designMode === "COMPARE" ? "REALTIME" : input.designMode ? DEFAULT_DESIGN_NARRATOR : undefined;
+  const designNarrator = input.voiceTrial ? "REALTIME" : input.designMode === "COMPARE" ? "ITALIAN" : input.designMode ? DEFAULT_DESIGN_NARRATOR : undefined;
   try {
     const rows = await sql`
       insert into public.render_jobs (profile_id,source_variant_id,kind,steps_total,idempotency_key,input,requested_by,step,steps_completed,artifacts)
@@ -175,7 +175,7 @@ export async function requeueDeniedReelVoice(sql: Sql, profileId: string, jobId:
         or (not (artifacts ? 'voiceTimingRetry') and (
           (input ? 'cinematic' and last_error_code='REEL_VOICE_TOO_LONG')
           or (input->>'designMode' in ('OPENAI','COMPARE') and last_error_code in ('REEL_VOICE_TOO_LONG','REEL_VOICE_TOO_SHORT','REEL_VOICE_PAUSE_TOO_LONG'))
-          or (input->>'voiceTrial'='true' and last_error_code='REEL_VOICE_SCRIPT_MISMATCH'))))
+          or ((input->>'voiceTrial'='true' or input->>'designNarrator'='ITALIAN') and last_error_code='REEL_VOICE_SCRIPT_MISMATCH'))))
       and artifacts ? 'script' and attempt_count < max_attempts
     returning id::text` as unknown as Array<{ id: string }>;
   return rows[0];
@@ -327,12 +327,12 @@ export async function listRenderJobs(sql: Sql, profileId: string) {
     select job.id::text, job.state, job.step, job.steps_completed, job.steps_total, job.attempt_count, job.max_attempts,
            job.last_error_code, job.last_error_message, job.cost_usd::float8 as cost_usd, job.created_at, job.updated_at, job.completed_at,
            job.source_variant_id::text, job.output_variant_id::text, coalesce((job.input->>'dryRun')::boolean,false) as dry_run, job.kind, (job.input ? 'cinematic') as cinematic, job.input->>'designMode' as design_mode,
-           (job.input->>'voiceTrial'='true') as voice_trial,
+           (job.input->>'voiceTrial'='true') as voice_trial, job.input->>'designNarrator' as design_narrator,
            (job.state='FAILED' and job.step='VOICE' and job.input->>'voiceTrial'='true'
              and job.last_error_code in ('REEL_VOICE_TOO_LONG','REEL_VOICE_PAUSE_TOO_LONG','OPENAI_REALTIME_VOICE_PROVIDER_ERROR')
              and not (job.artifacts ? 'voiceTimingSource') and job.attempt_count < job.max_attempts) as voice_trial_fit_available,
            (job.state='READY_FOR_REVIEW' and job.input->>'designMode'='COMPARE' and not (job.input ? 'voiceTrial')
-             and job.artifacts->'voice'->>'model'<>${REALTIME_NARRATION_MODEL} and job.artifacts ? 'saraSample') as voice_trial_available,
+             and job.artifacts->'voice'->>'model' not in (${REALTIME_NARRATION_MODEL},${ITALIAN_NARRATION_MODEL}) and job.artifacts ? 'saraSample') as voice_trial_available,
            (job.state='RUNNING' and job.step='RENDER' and job.input->>'designMode' in ('OPENAI','COMPARE')
              and job.lease_expires_at < clock_timestamp() and job.attempt_count < job.max_attempts) as render_lease_expired,
            (job.artifacts ? 'voiceTimingRetry' or job.attempt_count >= job.max_attempts) as voice_timing_retry_exhausted,

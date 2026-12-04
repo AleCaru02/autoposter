@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { fixedNarrationSpeed, synthesizeNarration } from "../api/_lib/reel/openai-tts.js";
-import { REALTIME_NARRATION_MODEL, reelUsesRealtimeVoice, synthesizeRealtimeNarration } from "../api/_lib/reel/openai-realtime-voice.js";
+import { ITALIAN_NARRATION_MODEL, REALTIME_NARRATION_MODEL, reelUsesRealtimeVoice, synthesizeRealtimeNarration } from "../api/_lib/reel/openai-realtime-voice.js";
 import { assessItalianNarration } from "../api/_lib/reel/reel-voice-comparison.js";
 
 const script = "Test isolato della voce italiana, senza chiamate al provider.";
@@ -62,7 +62,7 @@ assert.equal(comparison.value.costUsd, 0.0199);
 
 assert.equal(reelUsesRealtimeVoice(undefined), true);
 assert.equal(reelUsesRealtimeVoice("speech"), false);
-async function realtimeFixture(transcript: string) {
+async function realtimeFixture(transcript: string, italianDirection = false) {
   const socket = Object.assign(new EventEmitter(), {
     terminate() {},
     send(payload: string) {
@@ -70,6 +70,11 @@ async function realtimeFixture(transcript: string) {
       assert.equal(request.response.input[0].content[0].text, script);
       assert.deepEqual(request.response.output_modalities, ["audio"]);
       assert.match(request.response.instructions, /in circa 28 secondi/);
+      if (italianDirection) {
+        assert.equal(request.response.audio.output.voice, "cedar");
+        assert.match(request.response.instructions, /italiano madrelingua/);
+        assert.equal(request.response.max_output_tokens, 1080);
+      }
       queueMicrotask(() => {
         socket.emit("message", JSON.stringify({ type: "response.output_audio.delta", delta: Buffer.alloc(48_000).toString("base64") }));
         socket.emit("message", JSON.stringify({ type: "response.done", response: {
@@ -79,8 +84,8 @@ async function realtimeFixture(transcript: string) {
       });
     },
   });
-  const result = synthesizeRealtimeNarration({ apiKey: "test-key", text: script, targetSeconds: 28, connect: (url) => {
-    assert.equal(new URL(url).searchParams.get("model"), REALTIME_NARRATION_MODEL);
+  const result = synthesizeRealtimeNarration({ apiKey: "test-key", text: script, targetSeconds: 28, italianDirection, connect: (url) => {
+    assert.equal(new URL(url).searchParams.get("model"), italianDirection ? ITALIAN_NARRATION_MODEL : REALTIME_NARRATION_MODEL);
     return socket;
   } });
   socket.emit("open");
@@ -88,5 +93,8 @@ async function realtimeFixture(transcript: string) {
 }
 assert.equal((await realtimeFixture(script)).matchedScript, true);
 assert.equal((await realtimeFixture("Testo diverso dal copione.")).matchedScript, false);
+const italian = await realtimeFixture(script, true);
+assert.equal(italian.matchedScript, true);
+assert.equal(italian.usage.costUsd, 0.00632);
 
 console.log("Reel voice transport: PASS (one safe connection retry, no ambiguous retry)");

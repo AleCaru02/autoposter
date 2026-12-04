@@ -8,12 +8,14 @@ import { woffToSfnt } from "../woff-to-sfnt.js";
 import { runMediaBinary } from "./media-binaries.js";
 
 export const DESIGN_REEL_CAP_USD = 0.21;
+export const DESIGN_ITALIAN_REEL_CAP_USD = 0.29;
 export const DESIGN_VOICE_TRIAL_CAP_USD = 0.12;
-export type DesignNarrator = "SPEECH" | "REALTIME" | "SARA";
+export type DesignNarrator = "SPEECH" | "REALTIME" | "SARA" | "ITALIAN";
 export const DEFAULT_DESIGN_NARRATOR: DesignNarrator = "SARA";
 export const SARA_CLOUD_MODEL = "kokoro-82m-v1.0";
 export const SARA_CLOUD_VOICE = "if_sara";
 export const DESIGN_REEL_DURATION = { minSeconds: 30, maxSeconds: 30, source: "CONTENT" } as const;
+export const DESIGN_ITALIAN_DURATION = { minSeconds: 30, maxSeconds: 40, source: "CONTENT" } as const;
 export const DESIGN_ICONS = ["KEY", "DOOR", "BOX", "SCREEN", "NUMBER", "CHECK", "SOUND", "PATH", "CHART", "NOTE", "HOME"] as const;
 type Icon = typeof DESIGN_ICONS[number];
 export type ReelDesign = { title: string; tiles: Array<{ label: string; icon: Icon }> };
