@@ -10,6 +10,7 @@ import { synthesizeSaraNarration } from "./sara-tts.js";
 import { synthesizeRealtimeNarration } from "./openai-realtime-voice.js";
 import { synthesizeNarration } from "./openai-tts.js";
 import { assessItalianNarration } from "./reel-voice-comparison.js";
+import { SARA_CLOUD_MODEL, SARA_CLOUD_VOICE } from "./reel-design.js";
 import { fetchArtifact, storeReelArtifact } from "./reel-storage.js";
 import { finalizeRenderJob, saveRenderStep } from "./render-jobs.js";
 import { ReelPipelineError, type Metered, type ReelContext, type ReelDeps, type RenderJob } from "./reel-pipeline.js";
@@ -261,10 +262,18 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
         return storeReelArtifact({ profileId: job.profile_id, jobId: job.id, name: `scene-${index}.mp4`, body: bytes, contentType: "video/mp4", token: env.BLOB_READ_WRITE_TOKEN });
       },
     } : undefined,
-    async synthesizeDesign(text, tone, policy, previousSeconds, voiceTrial) {
-      if (voiceTrial) {
+    async synthesizeDesign(text, tone, policy, previousSeconds, narrator) {
+      if (narrator === "REALTIME") {
         const targetSeconds = policy.maxSeconds - 1;
         return realtimeVoice({ apiKey, text, tone, targetSeconds });
+      }
+      if (narrator === "SARA") {
+        const script = currentJob?.artifacts.script;
+        if (!script) throw new ReelPipelineError("REEL_SCRIPT_MISSING", false);
+        const { synthesizeSaraInWorker } = await import("./sara-cloud.js");
+        const pace = previousSeconds ? Math.min(1.15, Math.max(0.82, 0.94 * previousSeconds / (policy.maxSeconds - 1))) : 0.94;
+        const audio = await synthesizeSaraInWorker(script.scenes.map((scene) => scene.voiceover), pace);
+        return { value: { audio, model: SARA_CLOUD_MODEL, voice: SARA_CLOUD_VOICE, mimeType: "audio/wav" }, usage: [] };
       }
       const { audio, model, voice, requestId } = await synthesizeNarration({ apiKey, text, tone, targetSeconds: policy.maxSeconds - 1, previousSeconds });
       return { value: { audio, model, voice }, usage: [{ operation: "REEL_TTS", model, inputTokens: null,

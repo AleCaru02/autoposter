@@ -59,7 +59,7 @@ async function load() {
 }
 
 /** Kokoro runs in this function's CPU. Only public, digest-checked assets leave for the CDN. */
-export async function synthesizeSaraInWorker(lines: string[]) {
+export async function synthesizeSaraInWorker(lines: string[], pace = 1) {
   engine ??= load().catch((error: unknown) => { engine = undefined; throw error; });
   const { session, embedding, vocab, phonemes } = await engine;
   const chunks: Float32Array[] = [];
@@ -74,7 +74,7 @@ export async function synthesizeSaraInWorker(lines: string[]) {
     const result = await session.run({
       input_ids: new Tensor("int64", input, [1, input.length]),
       style: new Tensor("float32", style, [1, 256]),
-      speed: new Tensor("float32", new Float32Array([1]), [1]),
+      speed: new Tensor("float32", new Float32Array([pace]), [1]),
     });
     const audio = Object.values(result)[0]?.data;
     if (!(audio instanceof Float32Array) || audio.length < 400 || audio.length > rate * 30)

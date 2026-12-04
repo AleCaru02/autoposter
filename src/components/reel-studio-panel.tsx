@@ -41,7 +41,7 @@ const CINEMATIC_STATUS = {
   MONTHLY_LIMIT: "Hai raggiunto la quota mensile di Reel o clip AI.",
   QUOTE: "Il preventivo delle clip supera il limite configurato per Reel.",
 };
-type Engine = { ready: boolean; missing: string[]; unavailable?: boolean; dryRunAvailable?: boolean; designQuote?: number | null; cinematicQuotes?: Record<string, number>; cinematicUnavailable?: keyof typeof CINEMATIC_STATUS | null };
+type Engine = { ready: boolean; missing: string[]; unavailable?: boolean; dryRunAvailable?: boolean; designQuote?: number | null; designNarrator?: string; designRealtimeAvailable?: boolean; cinematicQuotes?: Record<string, number>; cinematicUnavailable?: keyof typeof CINEMATIC_STATUS | null };
 type ReelMode = "LOCAL" | "DESIGN" | "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
 
 /** Duration presets for a single Reel; "" keeps the profile default (30–60 s if not set). */
@@ -255,7 +255,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     const preset = DURATION_PRESETS[effectiveDuration];
     const duration = preset?.minSeconds && preset.maxSeconds ? { minSeconds: preset.minSeconds, maxSeconds: preset.maxSeconds } : undefined;
     const avatar = reelKind === "REEL_AVATAR";
-    const designMode = designed ? compareSara ? "COMPARE" : "OPENAI" : undefined;
+    const designMode = designed ? compareSara && engine?.designRealtimeAvailable !== false ? "COMPARE" : "OPENAI" : undefined;
     const key = `post-automatici:reel:${profileId}:${sourceId}:${reelKind}:${effectiveDuration}:${designMode ?? ""}`;
     let requestId = pendingEnqueues.current.get(key);
     try { requestId ??= sessionStorage.getItem(key) ?? undefined; } catch { /* in-memory retry remains available */ }
@@ -383,10 +383,13 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       {localNotice && <p role="status">{localNotice} <NavLink to="/app/approvazioni">Apri Revisioni</NavLink></p>}
     </div>}
     {cinematic && <p className="field-help reel-feedback">L’animazione segue lo stile del brand anche nei prossimi Reel. Il tetto include animazioni, voce e sceneggiatura.</p>}
-    {designed && <label className="field-help reel-feedback">
-      <input type="checkbox" checked={compareSara} onChange={(event) => setCompareSara(event.target.checked)} disabled={busy}/>
-      Confronta la voce OpenAI con Sara in Revisione. Il confronto usa lo stesso copione e non aggiunge una tariffa API.
-    </label>}
+    {designed && <>
+      {engine?.designNarrator === "SARA" && <p className="field-help reel-feedback">Voce predefinita · Sara</p>}
+      <label className="field-help reel-feedback">
+        <input type="checkbox" checked={compareSara && engine?.designRealtimeAvailable !== false} onChange={(event) => setCompareSara(event.target.checked)} disabled={busy || engine?.designRealtimeAvailable === false}/>
+        Confronta OpenAI Realtime e Sara in Revisione. La prova include una voce OpenAI a consumo.
+      </label>
+    </>}
     {enqueueNotice && <p className="reel-request-confirmed" role="status">{enqueueNotice}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
 
