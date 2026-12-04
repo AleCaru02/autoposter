@@ -106,6 +106,12 @@ export function loudnessQa(measured: Pick<LoudnessMeasure, "integratedLufs" | "t
   return errors;
 }
 
+export function reelLoudnessRepairGain(measured: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb">) {
+  const gain = Number((REEL_LOUDNESS_TARGET.integratedLufs - measured.integratedLufs).toFixed(2));
+  if (!Number.isFinite(gain) || measured.truePeakDb + gain > REEL_LOUDNESS_TARGET.truePeakDb) return null;
+  return gain;
+}
+
 export async function probeAudioSeconds(path: string) {
   const result = await runMediaBinary("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path], { timeoutMs: 20_000 });
   const seconds = Number(result.stdout.trim());

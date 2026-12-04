@@ -13,7 +13,7 @@ import { renderCaptionPng, splitCaptionCues, timeCaptionCues } from "./reel-capt
 import { changeAudioTempo, extractFrame, renderReel, REEL_FPS, type ReelSceneInput } from "./reel-render.js";
 import { REEL_HEIGHT, REEL_WIDTH } from "./reel-captions.js";
 import { renderMotionFrames, validMotionDirection, type ReelMotionOverlay } from "./reel-motion.js";
-import { loudnessQa, longestNarrationPause, measureLoudness, narrationMixFilter, REEL_NARRATION_FILTER, probeAudioSeconds, probeReel, reelTechnicalQa, type LoudnessMeasure, type ReelProbe } from "./reel-probe.js";
+import { loudnessQa, longestNarrationPause, measureLoudness, narrationMixFilter, REEL_NARRATION_FILTER, probeAudioSeconds, probeReel, reelLoudnessRepairGain, reelTechnicalQa, type LoudnessMeasure, type ReelProbe } from "./reel-probe.js";
 import { SARA_NARRATION_MODEL, SARA_NARRATION_VOICE } from "./sara-tts.js";
 import { ITALIAN_NARRATION_MODEL, ITALIAN_NARRATION_VOICE, ITALIAN_VOICE_RESERVE_USD, REALTIME_NARRATION_MODEL } from "./openai-realtime-voice.js";
 import { estimateTtsCostUsd, REEL_TTS_MODEL, REEL_TTS_VOICE, TTS_COST_BASIS, TTS_RATES } from "./openai-tts.js";
@@ -641,11 +641,38 @@ export function reelQaErrors(artifacts: ReelArtifacts, policy: ReelDurationPolic
   return [...new Set(errors)];
 }
 
-function runQa(job: RenderJob) {
-  if (!job.artifacts.video) throw new ReelPipelineError("REEL_VIDEO_MISSING", false);
-  const errors = reelQaErrors(job.artifacts, jobDurationPolicy(job), fixedReelDuration(job));
+async function repairReelLoudness(job: RenderJob, deps: ReelDeps, video: NonNullable<ReelArtifacts["video"]>, gain: number) {
+  const dir = mkdtempSync(join(tmpdir(), "reel-audio-level-"));
+  try {
+    const source = join(dir, "rendered.mp4");
+    const output = join(dir, "normalized.mp4");
+    writeFileSync(source, await deps.fetchArtifact(video.url));
+    const result = await runMediaBinary("ffmpeg", ["-y", "-loglevel", "error", "-i", source, "-map", "0:v:0", "-map", "0:a:0",
+      "-c:v", "copy", "-af", `volume=${gain}dB`, "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", output], { timeoutMs: 65_000 });
+    if (result.code !== 0) throw new ReelPipelineError("REEL_AUDIO_LEVEL_REPAIR_FAILED", false);
+    const [probe, loudness] = await Promise.all([probeReel(output), measureLoudness(output)]);
+    const corrected = { ...job.artifacts, video: { ...video, probe, loudness } };
+    if (reelQaErrors(corrected, jobDurationPolicy(job), fixedReelDuration(job)).length) return null;
+    const stored = await deps.store(job, "reel-audio-level.mp4", readFileSync(output), "video/mp4");
+    return { ...corrected, video: { ...corrected.video, ...stored } };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+async function runQa(job: RenderJob, deps: ReelDeps) {
+  let artifacts = job.artifacts;
+  const video = artifacts.video;
+  if (!video) throw new ReelPipelineError("REEL_VIDEO_MISSING", false);
+  let errors = reelQaErrors(artifacts, jobDurationPolicy(job), fixedReelDuration(job));
+  if (errors.length === 1 && errors[0] === "REEL_LOUDNESS_OUT_OF_RANGE" && video.loudness) {
+    const gain = reelLoudnessRepairGain(video.loudness);
+    const corrected = gain === null ? null : await repairReelLoudness(job, deps, video, gain);
+    if (corrected) {
+      artifacts = corrected;
+      errors = [];
+    }
+  }
   if (errors.length) throw new ReelPipelineError("REEL_TECHNICAL_QA_FAILED", false, errors.join(","));
-  return { artifacts: { ...job.artifacts, qa: { technical: "PASS" as const, errors } }, cost: 0 };
+  return { artifacts: { ...artifacts, qa: { technical: "PASS" as const, errors } }, cost: 0 };
 }
 
 export type AdvanceResult =
@@ -666,7 +693,9 @@ export async function advanceRenderJob(job: RenderJob, deps: ReelDeps, options: 
     throw new ReelPipelineError("REEL_SARA_REQUIRED", false);
   const context = await deps.loadContext(job);
   while (job.step !== "DONE") {
-    if (deps.now() + reserve[job.step] > options.deadlineAt) return { state: "RUNNING", step: job.step, reason: "DEADLINE" };
+    const loudness = job.step === "QA" ? job.artifacts.video?.loudness : undefined;
+    const budget = loudness && loudnessQa(loudness).includes("REEL_LOUDNESS_OUT_OF_RANGE") ? Math.max(reserve[job.step], 90_000) : reserve[job.step];
+    if (deps.now() + budget > options.deadlineAt) return { state: "RUNNING", step: job.step, reason: "DEADLINE" };
     const step = job.step;
     const outcome = step === "SCRIPT" ? await runScript(job, deps, context, capUsd)
       : step === "VOICE" ? await runVoice(job, deps, context, capUsd)
@@ -674,7 +703,7 @@ export async function advanceRenderJob(job: RenderJob, deps: ReelDeps, options: 
         ? await runCinematicVisuals(job, deps, context, capUsd, options.deadlineAt)
         : await runVisuals(job, deps, context, capUsd)
       : step === "RENDER" ? await runRender(job, deps, context)
-      : runQa(job);
+      : await runQa(job, deps);
     if (!outcome) return { state: "RUNNING", step, reason: "WAITING_FOR_CLIPS" };
     const following = nextStep(step);
     const stepsCompleted = Math.min(job.steps_completed + 1, job.steps_total);
