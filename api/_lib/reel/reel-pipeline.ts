@@ -15,6 +15,7 @@ import { REEL_HEIGHT, REEL_WIDTH } from "./reel-captions.js";
 import { renderMotionFrames, validMotionDirection, type ReelMotionOverlay } from "./reel-motion.js";
 import { loudnessQa, longestNarrationPause, measureLoudness, narrationMixFilter, REEL_NARRATION_FILTER, probeAudioSeconds, probeReel, reelTechnicalQa, type LoudnessMeasure, type ReelProbe } from "./reel-probe.js";
 import { SARA_NARRATION_MODEL, SARA_NARRATION_VOICE } from "./sara-tts.js";
+import { REALTIME_NARRATION_MODEL } from "./openai-realtime-voice.js";
 import { estimateTtsCostUsd, TTS_COST_BASIS, TTS_RATES } from "./openai-tts.js";
 import { countWords, DEFAULT_REEL_DURATION, planVoiceFit, REEL_DURATION_BOUNDS, REEL_MAX_VOICE_PAUSE_SECONDS, REEL_TAIL_SECONDS, scriptTargets, type ReelDurationPolicy } from "./reel-duration.js";
 
@@ -50,6 +51,7 @@ export type ReelArtifacts = {
   voice?: ReelVoiceArtifact;
   voiceRecovery?: true;
   voiceTimingRetry?: true;
+  clipThrottleRetryIndex?: number;
   video?: StoredArtifact & { probe: ReelProbe; renderMs: number; loudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb" | "lra">; narrationLoudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb">; narrationPauseSeconds?: number };
   cover?: StoredArtifact;
   qa?: { technical: "PASS" | "FAIL"; errors: string[] };
@@ -319,6 +321,8 @@ async function runCinematicVisuals(job: RenderJob, deps: ReelDeps, context: Reel
   const scenes = [...(job.artifacts.scenes ?? [])];
   const quoteFor = (index: number) => wavespeed ? wavespeedShot(index).ceilingUsd : Number((seconds[index] * quote.rateUsd).toFixed(6));
   const missing = script.scenes.map((_, index) => index).filter((index) => !requests.some((request) => request.index === index));
+  const canSubmitWaveSpeed = wavespeed && requests.every((request) => scenes.some((scene) => scene.index === request.index));
+  const nextSubmissions = wavespeed ? (canSubmitWaveSpeed ? missing.slice(0, 1) : []) : missing;
   assertWithinJobCap(job, missing.reduce((sum, index) => sum + quoteFor(index), 0), capUsd);
   async function save(costDeltaUsd = 0) {
     const artifacts = { ...job.artifacts, scenes, clipRequests: requests };
@@ -326,13 +330,13 @@ async function runCinematicVisuals(job: RenderJob, deps: ReelDeps, context: Reel
     job.artifacts = artifacts;
     job.cost_usd += costDeltaUsd;
   }
-  for (const index of missing) {
+  for (const index of nextSubmissions) {
     if (deps.now() + 55_000 > deadlineAt) return null;
     const quotedCostUsd = quoteFor(index);
     const result = await deps.metered({
       capability: cinematicCapability(quote.provider),
       costBucket: wavespeed ? undefined : "HIGGSFIELD",
-      idempotencyKey: `reel-${wavespeed ? "wavespeed" : "kling"}:v1:${job.id}:${index}`,
+      idempotencyKey: `reel-${wavespeed ? "wavespeed" : "kling"}:v1:${job.id}:${index}${job.artifacts.clipThrottleRetryIndex === index ? ":throttle" : ""}`,
       estimatedUsd: quotedCostUsd,
       run: async () => {
         const palette = (script.direction ?? context.source.direction)?.brand.palette;
@@ -512,9 +516,12 @@ export async function advanceRenderJob(job: RenderJob, deps: ReelDeps, options: 
   if (job.step === "AVATAR") throw new ReelPipelineError("FACELESS_JOB_STEP_INVALID", false);
   if (job.cinematic && !deps.cinematic && ["SCRIPT", "VOICE", "VISUALS"].includes(job.step))
     throw new ReelPipelineError("REEL_CINEMATIC_NOT_CONFIGURED", false);
-  if (job.kind === "REEL_FACELESS" && !job.dry_run && job.artifacts.voice
-    && (job.artifacts.voice.model !== SARA_NARRATION_MODEL || job.artifacts.voice.voice !== SARA_NARRATION_VOICE))
-    throw new ReelPipelineError("REEL_SARA_REQUIRED", false);
+  if (job.kind === "REEL_FACELESS" && !job.dry_run && job.artifacts.voice) {
+    const { model, voice } = job.artifacts.voice;
+    const sara = model === SARA_NARRATION_MODEL && voice === SARA_NARRATION_VOICE;
+    const realtime = model === REALTIME_NARRATION_MODEL && voice === "marin";
+    if (!sara && !realtime) throw new ReelPipelineError("REEL_SARA_REQUIRED", false);
+  }
   const context = await deps.loadContext(job);
   while (job.step !== "DONE") {
     if (deps.now() + reserve[job.step] > options.deadlineAt) return { state: "RUNNING", step: job.step, reason: "DEADLINE" };
