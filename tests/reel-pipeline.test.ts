@@ -3,12 +3,14 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runMediaBinary } from "../api/_lib/reel/media-binaries.js";
-import { advanceRenderJob, assertCinematicMotion, ReelPipelineError, sceneDurations, type ReelDeps, type RenderJob, type StoredArtifact } from "../api/_lib/reel/reel-pipeline.js";
+import { advanceRenderJob, assertCinematicMotion, isSupportedReelVoice, ReelPipelineError, sceneDurations, type ReelDeps, type RenderJob, type StoredArtifact } from "../api/_lib/reel/reel-pipeline.js";
 import { authorizeCinematicQuote, cinematicClipSeconds, cinematicConfig, cinematicMaxUsd } from "../api/_lib/reel/reel-cinematic.js";
 import { pollWavespeedShot, submitWavespeedShot, wavespeedVisualCapUsd } from "../api/_lib/reel/wavespeed-video.js";
 import { REALTIME_NARRATION_MODEL } from "../api/_lib/reel/openai-realtime-voice.js";
 
 const budgetConfig = cinematicConfig({ REEL_CINEMATIC_PROVIDER: "WAVESPEED", WAVESPEED_API_KEY: "test-key" });
+assert.equal(isSupportedReelVoice({ model: REALTIME_NARRATION_MODEL, voice: "marin" }), true);
+assert.equal(isSupportedReelVoice({ model: REALTIME_NARRATION_MODEL, voice: "marin", blocked: {code: "VOICE", message: "not validated"} }), false);
 assert.deepEqual(budgetConfig?.hosts, ["cdn.wavespeed.ai", "static.wavespeed.ai", "d2h7xmz5gqybh9.cloudfront.net"]);
 assert.deepEqual(authorizeCinematicQuote(budgetConfig, { minSeconds: 30, maxSeconds: 30 }, 0.62), { provider: "WAVESPEED", capUsd: 0.62, rateUsd: 0.02, fixedDurationSeconds: 30 });
 assert.throws(() => authorizeCinematicQuote(budgetConfig, { minSeconds: 15, maxSeconds: 25 }, 0.62), /REEL_DURATION_INVALID/);

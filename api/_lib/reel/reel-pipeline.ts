@@ -40,6 +40,12 @@ export type ReelVoiceArtifact = StoredArtifact & {
   /** Set when the measured voice cannot fit the policy: the job stops before VISUALS. */
   blocked?: { code: string; message: string };
 };
+
+export function isSupportedReelVoice(narration: Pick<ReelVoiceArtifact, "model" | "voice" | "blocked"> | undefined) {
+  if (!narration || narration.blocked) return false;
+  return (narration.model === SARA_NARRATION_MODEL && narration.voice === SARA_NARRATION_VOICE) ||
+    (narration.model === REALTIME_NARRATION_MODEL && narration.voice === "marin");
+}
 export type ReelArtifacts = {
   script?: ReelScript;
   /** Avatar Reels: talking-head video kept in the PRIVATE identity store (pathname, never a public URL). */
@@ -516,12 +522,8 @@ export async function advanceRenderJob(job: RenderJob, deps: ReelDeps, options: 
   if (job.step === "AVATAR") throw new ReelPipelineError("FACELESS_JOB_STEP_INVALID", false);
   if (job.cinematic && !deps.cinematic && ["SCRIPT", "VOICE", "VISUALS"].includes(job.step))
     throw new ReelPipelineError("REEL_CINEMATIC_NOT_CONFIGURED", false);
-  if (job.kind === "REEL_FACELESS" && !job.dry_run && job.artifacts.voice) {
-    const { model, voice } = job.artifacts.voice;
-    const sara = model === SARA_NARRATION_MODEL && voice === SARA_NARRATION_VOICE;
-    const realtime = model === REALTIME_NARRATION_MODEL && voice === "marin";
-    if (!sara && !realtime) throw new ReelPipelineError("REEL_SARA_REQUIRED", false);
-  }
+  if (job.kind === "REEL_FACELESS" && !job.dry_run && job.artifacts.voice && !job.artifacts.voice.blocked && !isSupportedReelVoice(job.artifacts.voice))
+    throw new ReelPipelineError("REEL_SARA_REQUIRED", false);
   const context = await deps.loadContext(job);
   while (job.step !== "DONE") {
     if (deps.now() + reserve[job.step] > options.deadlineAt) return { state: "RUNNING", step: job.step, reason: "DEADLINE" };
