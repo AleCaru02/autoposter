@@ -282,12 +282,14 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     }
   }
 
-  async function recoverJob(jobId: string, step: "voice" | "clips") {
+  async function recoverJob(jobId: string, step: "voice" | "clips" | "review") {
     setBusy(true); setError(null); setEnqueueNotice(null);
     try {
       const result = await api(`/api/render/recover-${step}`, { method: "POST", body: JSON.stringify({ profileId, jobId }) });
       if (!result.ok) throw new Error("REEL_VOICE_RECOVERY_UNAVAILABLE");
-      setEnqueueNotice(step === "voice" ? "Il Reel riparte dalla voce italiana. Il copione e il tetto di spesa restano quelli del lavoro originale." : "Il Reel riparte dalle clip. Il sistema riusa quelle già richieste e genera le altre una alla volta.");
+      setEnqueueNotice(step === "voice" ? "Il Reel riparte dalla voce italiana. Il copione e il tetto di spesa restano quelli del lavoro originale."
+        : step === "clips" ? "Il Reel riparte dalle clip. Il sistema riusa quelle già richieste e genera le altre una alla volta."
+          : "Il video è già montato. Sto completando il salvataggio in Revisione.");
       await refresh().catch(() => undefined);
     } catch {
       setError("Non è stato possibile riprendere il Reel. Aggiorna gli ultimi Reel per vedere lo stato.");
@@ -384,6 +386,8 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice")}>{job.last_error_code === "REEL_VOICE_TOO_LONG" ? "Riprova con voce più breve" : "Riprendi con voce alternativa"}</button>}
           {job.state === "FAILED" && job.cinematic && /^(REEL_WAVESPEED_HTTP_429|REEL_CINEMATIC_MEDIA_HOST_UNTRUSTED)$/.test(job.last_error_code ?? "") && !job.clip_retry_exhausted &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "clips")}>Riprendi le clip</button>}
+          {job.state === "FAILED" && job.step === "DONE" && job.last_error_code === "REEL_SARA_REQUIRED" &&
+            <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "review")}>Completa il salvataggio in Revisione</button>}
         </footer>
       </article>)}
     </div>

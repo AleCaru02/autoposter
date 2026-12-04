@@ -1,6 +1,6 @@
 import { neon } from "@neondatabase/serverless";
-import type { RenderJob, ReelArtifacts, ReelStep, ReelContext } from "./reel-pipeline.js";
-import { SARA_NARRATION_MODEL, SARA_NARRATION_VOICE } from "./sara-tts.js";
+import { isSupportedReelVoice, type RenderJob, type ReelArtifacts, type ReelStep, type ReelContext } from "./reel-pipeline.js";
+import { REALTIME_NARRATION_MODEL } from "./openai-realtime-voice.js";
 import { normalizeDurationPolicy, resolveDurationPolicy, type ReelDurationPolicy } from "./reel-duration.js";
 import { readCinematicQuote, type CinematicQuote } from "./reel-cinematic.js";
 
@@ -179,6 +179,19 @@ export async function requeueInterruptedReelClips(sql: Sql, profileId: string, j
   return rows[0];
 }
 
+export async function requeueReelReview(sql: Sql, profileId: string, jobId: string) {
+  const rows = await sql`
+    update public.render_jobs set state='QUEUED', next_attempt_at=clock_timestamp(), claim_token=null, lease_expires_at=null,
+      max_attempts=least(max_attempts + 1, 10), last_error_code=null, last_error_message=null, updated_at=clock_timestamp()
+    where id=${jobId}::uuid and profile_id=${profileId}::uuid and state='FAILED' and step='DONE'
+      and last_error_code='REEL_SARA_REQUIRED' and output_variant_id is null and max_attempts < 10
+      and artifacts->'qa'->>'technical'='PASS' and artifacts ? 'video' and artifacts ? 'cover'
+      and artifacts->'voice'->>'model'=${REALTIME_NARRATION_MODEL} and artifacts->'voice'->>'voice'='marin'
+      and not (artifacts->'voice' ? 'blocked')
+    returning id::text` as unknown as Array<{ id: string }>;
+  return rows[0];
+}
+
 export function classifyRenderError(code: string) {
   if (/^(AI_BUDGET_|PROVIDER_COST_BUDGET|CAPABILITY_|AUTOPILOT_IMAGE_BUDGET|MODEL_ROUTER_BLOCKED_BUDGET)/.test(code)) return { state: "BLOCKED" as const, retryable: false };
   if (/^OPENAI_[A-Z_]+_HTTP_(400|401|403|404)$/.test(code)) return { state: "FAILED" as const, retryable: false };
@@ -215,8 +228,7 @@ export async function failRenderJob(sql: Sql, job: RenderJob, code: string, mess
 export async function finalizeRenderJob(sql: Sql, job: RenderJob, context: ReelContext, artifacts: ReelArtifacts) {
   const { script, video, cover, qa } = artifacts;
   if (!script || !video || !cover || qa?.technical !== "PASS") throw new Error("REEL_FINALIZE_INCOMPLETE");
-  if (!job.dry_run && (artifacts.voice?.model !== SARA_NARRATION_MODEL || artifacts.voice.voice !== SARA_NARRATION_VOICE))
-    throw new Error("REEL_SARA_REQUIRED");
+  if (!job.dry_run && !isSupportedReelVoice(artifacts.voice)) throw new Error("REEL_SARA_REQUIRED");
   const videoAssetId = crypto.randomUUID();
   const coverAssetId = crypto.randomUUID();
   const variantId = crypto.randomUUID();
