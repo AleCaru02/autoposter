@@ -8,6 +8,7 @@ import { authorizeCinematicQuote, cinematicClipPrompt, cinematicClipSeconds, cin
 import { pollWavespeedShot, submitWavespeedShot, WAVESPEED_BRAND_MODEL, wavespeedVisualCapUsd } from "../api/_lib/reel/wavespeed-video.js";
 import { REALTIME_NARRATION_MODEL } from "../api/_lib/reel/openai-realtime-voice.js";
 import { brandReelTreatment } from "../api/_lib/reel/reel-art-direction.js";
+import { designFrameSvg } from "../api/_lib/reel/reel-design.js";
 
 const budgetConfig = cinematicConfig({ REEL_CINEMATIC_PROVIDER: "WAVESPEED", WAVESPEED_API_KEY: "test-key" });
 assert.match(cinematicClipPrompt("Mostra il percorso.", undefined, true, undefined, [], "DIAGRAM"), /vector-style motion graphics/);
@@ -21,6 +22,9 @@ assert.deepEqual(readCinematicQuote(brandQuote), { provider: "WAVESPEED", capUsd
 assert.equal(brandReelTreatment("Infografica ad alto contrasto"), "DIAGRAM");
 assert.equal(brandReelTreatment("Interfaccia illustrata"), "INTERFACE");
 assert.equal(brandReelTreatment("Palette verde scuro"), "CARTOON");
+const design = { title: "Apri la cassetta", tiles: [{ label: "Chiave & porta", icon: "BOX" as const }] };
+assert.notEqual(designFrameSvg(design, .15), designFrameSvg(design, .85));
+assert.match(designFrameSvg(design, .85), /Chiave &amp; porta/);
 assert.throws(() => authorizeCinematicQuote(budgetConfig, { minSeconds: 15, maxSeconds: 25 }, 0.62), /REEL_DURATION_INVALID/);
 assert.throws(() => authorizeCinematicQuote(budgetConfig, { minSeconds: 15, maxSeconds: 40 }, 0.62), /REEL_DURATION_INVALID/);
 assert.equal(cinematicConfig({ REEL_CINEMATIC_PROVIDER: "WAVESPEED" }), null);

@@ -2,9 +2,7 @@ import { neon } from "@neondatabase/serverless";
 import { ActivityBudgetEngine } from "../activity-budget.js";
 import { runContentQa } from "../content-qa.js";
 import { EntitlementUsageService } from "../entitlement-usage.js";
-import { authorizeCinematicQuote, cinematicConfig, WAVESPEED_VOICE_POLICY } from "./reel-cinematic.js";
-import { WAVESPEED_SHOT_COUNT } from "./wavespeed-video.js";
-import { saraNarrationConfigured } from "./sara-tts.js";
+import { DESIGN_REEL_DURATION } from "./reel-design.js";
 import { enqueueReelJob } from "./render-jobs.js";
 
 type Sql = ReturnType<typeof neon>;
@@ -26,8 +24,7 @@ export function autoReelPilotAllowed(env: AutoReelEnv) {
  */
 export async function enqueueAutoReelPilot(env: AutoReelEnv, sqlOverride?: Sql) {
   if (!autoReelPilotAllowed(env)) return { queued: false, reason: "AUTO_REEL_PILOT_DISABLED" };
-  const config = cinematicConfig(env);
-  if (!saraNarrationConfigured(env) || !config || !("provider" in config) || config.provider !== "WAVESPEED")
+  if (!env.BLOB_READ_WRITE_TOKEN?.trim() || env.REEL_ENGINE_ENABLED?.toLowerCase() !== "true")
     return { queued: false, reason: "AUTO_REEL_CREATIVE_PROVIDER_NOT_READY" };
   const profileId = env.SOCIAL_PILOT_PROFILE_ID!;
   const sql = sqlOverride ?? neon(env.DATABASE_URL!);
@@ -53,14 +50,13 @@ export async function enqueueAutoReelPilot(env: AutoReelEnv, sqlOverride?: Sql) 
   }
   const entitlement = new EntitlementUsageService(env.DATABASE_URL!);
   const [video, script] = await Promise.all([
-    entitlement.canUseCapability(profileId, "video.reel.clip.generate", WAVESPEED_SHOT_COUNT),
+    entitlement.canUseCapability(profileId, "ai.voice.tts"),
     entitlement.canUseCapability(profileId, "video.reel.budget.script"),
   ]);
   if (!video.allowed || !script.allowed) return { queued: false, reason: "AUTO_REEL_CAPABILITY_UNAVAILABLE" };
-  const cinematic = authorizeCinematicQuote(config, WAVESPEED_VOICE_POLICY, config.maxUsd);
   const result = await enqueueReelJob(sql, {
     profileId, sourceVariantId: eligible[0].id, requestId: crypto.randomUUID(),
-    requestedBy: null, dryRun: false, kind: "REEL_FACELESS", duration: WAVESPEED_VOICE_POLICY, cinematic,
+    requestedBy: null, dryRun: false, kind: "REEL_FACELESS", duration: DESIGN_REEL_DURATION, designMode: "OPENAI",
   });
   return { queued: true, jobId: result.id, created: result.created };
 }

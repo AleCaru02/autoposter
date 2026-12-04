@@ -16,7 +16,7 @@ assert.match(panel, /<ReelVideo /, "Reel player shared with private avatar media
 assert.match(readFileSync(new URL("../src/lib/private-media.tsx", import.meta.url), "utf8"), /playsInline/, "inline playback on iPhone");
 assert.match(panel, /Generazione AI da configurare/, "missing configuration is shown explicitly instead of a dead button");
 assert.match(panel, /disabled=\{!engine\?\.ready/, "Create is disabled while the engine is not configured");
-assert.match(panel, /selectedMode \?\? "LOCAL"/, "the zero-API-cost mode is the default");
+assert.match(panel, /selectedMode \?\? \(engine\?\.designQuote \? "DESIGN" : "LOCAL"\)/, "the cloud animation falls back to local import when the activity lacks quota");
 assert.match(panel, /\/api\/render\/local-brief\?/, "the local workflow exports the selected source and brand");
 assert.match(panel, /downloadLocalBrief\(\)\} disabled=\{!sourceId \|\| sourcesState !== "ready" \|\| busy\}/, "the free workflow stays available when cloud generation is disabled");
 assert.match(panel, /handleUploadUrl: "\/api\/render\/local-import\/upload"/, "the MP4 goes directly to Blob, outside the Vercel function request limit");

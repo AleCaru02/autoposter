@@ -5,6 +5,7 @@ import { ReelVideo } from "../lib/private-media";
 /** Video preview for REEL variants in Revisioni. Reads only the profile's own VIDEO asset through RLS. */
 export function ReelVariantPreview({ profileId, contentId, videoAssetId, posterUrl, onPlaybackComplete }: { profileId: string; contentId: string; videoAssetId: string | null; posterUrl?: string | null; onPlaybackComplete?: () => void }) {
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [comparison, setComparison] = useState<{ saraUrl: string | null; cost: number | null } | null>(null);
   const [state, setState] = useState<"LOADING" | "READY" | "MISSING">("LOADING");
   useEffect(() => {
     if (!videoAssetId) {
@@ -14,11 +15,17 @@ export function ReelVariantPreview({ profileId, contentId, videoAssetId, posterU
     }
     let cancelled = false;
     setVideoUrl(null);
+    setComparison(null);
     setState("LOADING");
-    void neonClient.from("assets").select("storage_url").eq("id", videoAssetId).eq("profile_id", profileId).eq("content_id", contentId).eq("kind", "VIDEO").limit(1)
+    void neonClient.from("assets").select("storage_url,metadata").eq("id", videoAssetId).eq("profile_id", profileId).eq("content_id", contentId).eq("kind", "VIDEO").limit(1)
       .then((result) => {
         if (cancelled) return;
-        const row = (result.data ?? [])[0] as { storage_url?: string } | undefined;
+        const row = (result.data ?? [])[0] as { storage_url?: string; metadata?: Record<string, unknown> } | undefined;
+        if (row?.metadata?.design_renderer === "remotion-vector") {
+          const sample = row.metadata.sara_sample_url;
+          setComparison({ saraUrl: typeof sample === "string" && /^https:\/\/[a-z\d-]+\.public\.blob\.vercel-storage\.com\//i.test(sample) ? sample : null,
+            cost: typeof row.metadata.openai_cost_usd === "number" ? row.metadata.openai_cost_usd : null });
+        }
         setVideoUrl(row?.storage_url ?? null);
         setState(row?.storage_url ? "READY" : "MISSING");
       });
@@ -35,5 +42,11 @@ export function ReelVariantPreview({ profileId, contentId, videoAssetId, posterU
         if (Number.isFinite(video.duration) && watched >= video.duration - 0.4 && !video.muted && video.volume > 0) onPlaybackComplete?.();
       }} />
     <figcaption>Reel 9:16 · MP4 H.264/AAC con sottotitoli{videoUrl.startsWith("private:") ? " · archivio privato" : ""}</figcaption>
+    {comparison && <div>
+      <p>Voce del video · OpenAI{comparison.cost !== null ? ` · costo API registrato ${comparison.cost.toLocaleString("it-IT", { minimumFractionDigits: 4, maximumFractionDigits: 4 })} USD` : ""}</p>
+      {comparison.saraUrl && <label>Sara · stesso copione
+        <audio controls preload="metadata" src={comparison.saraUrl} style={{ display: "block", maxWidth: "100%" }}/>
+      </label>}
+    </div>}
   </figure>;
 }
