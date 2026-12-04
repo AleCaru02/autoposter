@@ -1,7 +1,7 @@
 import { Resvg } from "@resvg/resvg-wasm";
 import { prepareDeterministicRenderer } from "../deterministic-text-compositor.js";
 
-export const REEL_MOTION_KINDS = ["TOUCH", "LINK", "CONFIRM"] as const;
+export const REEL_MOTION_KINDS = ["TOUCH", "LINK", "COMPARE", "CONFIRM"] as const;
 export type ReelMotionDirection = {
   kind: (typeof REEL_MOTION_KINDS)[number];
   at: number;
@@ -19,7 +19,8 @@ export function validMotionDirection(value: unknown): value is ReelMotionDirecti
   return REEL_MOTION_KINDS.includes(kind) && inRange(at, 0.15, 0.75)
     && [x, targetX].every((coordinate) => inRange(coordinate, 0.2, 0.8))
     && [y, targetY].every((coordinate) => inRange(coordinate, 0.2, 0.57))
-    && (kind !== "LINK" || Math.hypot(x - targetX, y - targetY) >= 0.12);
+    && (kind !== "LINK" || Math.hypot(x - targetX, y - targetY) >= 0.12)
+    && (kind !== "COMPARE" || (Math.abs(x - targetX) >= 0.24 && Math.abs(y - targetY) <= 0.07));
 }
 
 export function createMotionArtwork(direction: ReelMotionDirection, frameWidth: number, frameHeight: number, accent?: string | null) {
@@ -27,7 +28,9 @@ export function createMotionArtwork(direction: ReelMotionDirection, frameWidth: 
   const { kind } = direction;
   const color = /^#[\da-f]{6}$/i.test(accent ?? "") ? accent : "#8cebc8";
   const start = { x: direction.x * frameWidth, y: direction.y * frameHeight };
-  const end = kind === "LINK" ? { x: direction.targetX * frameWidth, y: direction.targetY * frameHeight } : start;
+  const end = kind === "LINK" || kind === "COMPARE"
+    ? { x: direction.targetX * frameWidth, y: direction.targetY * frameHeight }
+    : start;
   const unit = frameWidth / 1080;
   const padding = Math.ceil(82 * unit);
   const x = Math.floor(Math.min(start.x, end.x)) - padding;
@@ -57,6 +60,17 @@ export function createMotionArtwork(direction: ReelMotionDirection, frameWidth: 
     } else if (kind === "LINK") {
       const length = Math.abs(bendX - sx) + Math.hypot(ex - bendX, ey - sy);
       shape = dot(sx, sy, 8) + path(link, length, move) + (move > 0.94 ? dot(ex, ey, 7) : "");
+    } else if (kind === "COMPARE") {
+      const size = 34 + 14 * move;
+      const bracket = (cx: number, cy: number) => `M${cx - size} ${cy - 12}v${-size + 12}h24
+        M${cx + size - 24} ${cy - size}h24v24
+        M${cx + size} ${cy + size - 24}v24h-24
+        M${cx - size + 24} ${cy + size}h-24v-24`;
+      const center = (sx + ex) / 2;
+      const top = (sy + ey) / 2 - 46;
+      shape = path(bracket(sx, sy), 48, move)
+        + path(bracket(ex, ey), 48, Math.max(0, (move - 0.18) / 0.82))
+        + path(`M${center} ${top}v92`, 92, move);
     } else {
       shape = path(ring, 2 * Math.PI * 35, move) + path(mark, 48, Math.max(0, (move - 0.24) / 0.76));
     }

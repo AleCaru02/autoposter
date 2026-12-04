@@ -226,11 +226,11 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
         const config = quote.provider === "WAVESPEED" ? wavespeed : kling;
         if (!config || config.rateUsd > quote.rateUsd || quote.capUsd > config.maxUsd + 1e-9)
           throw new ReelPipelineError("REEL_CINEMATIC_QUOTE_CHANGED", false);
-        if (quote.provider === "WAVESPEED") return submitWavespeedShot(env.WAVESPEED_API_KEY!, index, prompt);
+        if (quote.provider === "WAVESPEED") return submitWavespeedShot(env.WAVESPEED_API_KEY!, index, prompt, fetch, quote.videoModel);
         const job = await submitHiggsfieldReel({ env, clip: {
           prompt, durationSeconds: seconds, resolution: "1080p", quotedCostUsd, authorizedMaxCostUsd: quote.capUsd,
         } });
-        return job.requestId;
+        return { requestId: job.requestId, costUsd: quotedCostUsd };
       },
       async collect(job, index, requestId) {
         const useWaveSpeed = job.cinematic?.provider === "WAVESPEED";

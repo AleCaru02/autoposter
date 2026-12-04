@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { Resvg } from "@resvg/resvg-wasm";
 import { prepareDeterministicRenderer } from "../deterministic-text-compositor.js";
 import { woffToSfnt } from "../woff-to-sfnt.js";
+import { reelAccentWord, reelWordKey } from "./reel-art-direction.js";
 
 /**
  * Burned-in Italian subtitles rendered as transparent PNG overlays with resvg + Inter.
@@ -167,7 +168,7 @@ export function countPaintedPixels(rgba: Uint8Array) {
   return painted;
 }
 
-export type CaptionStyle = { textColor?: string; panelColor?: string; panelOpacity?: number; accentColor?: string; upper?: boolean };
+export type CaptionStyle = { textColor?: string; panelColor?: string; panelOpacity?: number; accentColor?: string; accentWord?: string; upper?: boolean };
 
 function safeColor(value: string | undefined, fallback: string) {
   return value && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
@@ -192,7 +193,15 @@ export async function renderCaptionPng(text: string, style: CaptionStyle = {}): 
   const panelColor = safeColor(style.panelColor, "#101418");
   const accent = safeColor(style.accentColor, "#1b7e50");
   const opacity = Math.min(Math.max(style.panelOpacity ?? 0.78, 0.4), 0.95);
-  const tspans = lines.map((line, index) => `<tspan x="${REEL_WIDTH / 2}" y="${panelY + 28 + fontSize + index * lineHeight - 8}">${escapeXml(line)}</tspan>`).join("");
+  const accentWord = reelAccentWord(style.accentWord, text);
+  const highlight = `#${(accent.match(/[\da-f]{2}/gi) ?? []).map((channel) =>
+    Math.round(0.55 * parseInt(channel, 16) + 0.45 * 255).toString(16).padStart(2, "0")).join("")}`;
+  const tspans = lines.map((line, index) => {
+    const markup = accentWord ? line.split(/(\s+)/u).map((token) => reelWordKey(token) === accentWord
+      ? `<tspan fill="${highlight}">${escapeXml(token)}</tspan>`
+      : escapeXml(token)).join("") : escapeXml(line);
+    return `<tspan x="${REEL_WIDTH / 2}" y="${panelY + 28 + fontSize + index * lineHeight - 8}">${markup}</tspan>`;
+  }).join("");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${REEL_WIDTH}" height="${REEL_HEIGHT}" viewBox="0 0 ${REEL_WIDTH} ${REEL_HEIGHT}">`
     + `<rect x="${panelX}" y="${panelY}" width="${panelWidth}" height="${panelHeight}" rx="28" fill="${panelColor}" fill-opacity="${opacity}"/>`
     + `<rect x="${panelX}" y="${panelY + 18}" width="8" height="${panelHeight - 36}" rx="4" fill="${accent}"/>`

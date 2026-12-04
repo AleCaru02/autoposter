@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cinematicClipPrompt } from "../api/_lib/reel/reel-cinematic.js";
+import { brandReelTreatment } from "../api/_lib/reel/reel-art-direction.js";
 import { REEL_HEIGHT, REEL_WIDTH, renderCaptionPng, splitCaptionCues, timeCaptionCues } from "../api/_lib/reel/reel-captions.js";
 import { countWords, normalizeDurationPolicy, planVoiceFit, REEL_MAX_VOICE_PAUSE_SECONDS, scriptTargets } from "../api/_lib/reel/reel-duration.js";
 import { renderMotionFrames, validMotionDirection, type ReelMotionOverlay } from "../api/_lib/reel/reel-motion.js";
@@ -79,7 +80,7 @@ async function planLocally(source: ReelSource, duration: { minSeconds: number; m
     try {
       const script = JSON.parse(result.message?.content ?? "") as ReelScript;
       const errors = localScriptErrors(script, source, duration);
-      if (!errors.length) return script;
+      if (!errors.length) return { ...script, visualTreatment: brandReelTreatment(source.direction?.brand.visualStyle) };
       feedback = "La versione precedente ha " + script.scenes.length + " scene e " + countWords(narrationText(script)) +
         " parole parlate. Rimani tra " + targets.minWords + " e " + targets.maxWords + " parole. Correggi: " + errors.join(", ");
     } catch {
@@ -198,7 +199,7 @@ async function main() {
     const output = join(dir, "scena-" + (take + 1) + ".mp4");
     console.log("Genero ripresa sul computer", { take: take + 1, total: cuts.length });
     if (cinematic) {
-      const base = cinematicClipPrompt(scene.visualBrief, script.scenes[sceneIndex - 1]?.visualBrief, take === 0, script.continuity, palette);
+      const base = cinematicClipPrompt(scene.visualBrief, script.scenes[sceneIndex - 1]?.visualBrief, take === 0, script.continuity, palette, script.visualTreatment);
       const prompt = sceneIndex === lastScene ? base + " Continue the physical action from a different framing, with the same props and lighting." : base;
       const seed = createHash("sha256").update(prompt).digest().readUInt32LE(0);
       await renderLocalShot(prompt, seconds, seed, output);
@@ -224,7 +225,7 @@ async function main() {
       const stop = Math.min(end, speech.start * scale + cue.end);
       if (stop <= start) continue;
       const pngPath = join(dir, "sub-" + captions.length + ".png");
-      await writeFile(pngPath, await renderCaptionPng(cue.text, { accentColor: accent ?? undefined, upper: upperCaptions }));
+      await writeFile(pngPath, await renderCaptionPng(cue.text, { accentColor: accent ?? undefined, accentWord: scene.accentWord ?? undefined, upper: upperCaptions }));
       captions.push({ pngPath, start, end: stop });
     }
     if (motion.length < 3 && validMotionDirection(scene.motion)) {

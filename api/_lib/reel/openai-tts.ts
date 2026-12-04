@@ -10,7 +10,7 @@ export function narrationDirection(tone?: string | null) {
   return [
     "Leggi il testo esattamente, in italiano parlato. Immagina di spiegare una cosa utile a una sola persona, vicino al microfono.",
     "Fai una sola lettura continua. Lega articolo, preposizione e parola successiva. Respira al cambio di pensiero. Mantieni le pause tra 0,2 e 0,6 secondi, anche tra scene. Sottolinea solo le parole che portano un'informazione nuova.",
-    "Pronuncia le parole in italiano con accenti tonici chiari. Chiudi le frasi affermative con un'intonazione discendente. Mantieni la stessa persona, volume e distanza dal microfono. Evita voce da annuncio, pause a ogni virgola e musica o parole aggiunte.",
+    "Usa accenti tonici italiani e alterna il ritmo: apri con curiosità, fai scorrere i collegamenti e appoggia la voce sulla conclusione del ragionamento. Lascia che l'intonazione resti aperta se il pensiero continua e si posi solo quando si chiude. Mantieni la stessa persona e distanza dal microfono. Evita voce da annuncio, pause a ogni virgola, musica o parole aggiunte.",
     tone ? `Tono editoriale: ${tone.slice(0, 250)}.` : "",
   ].filter(Boolean).join(" ");
 }

@@ -4,19 +4,28 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runMediaBinary } from "../api/_lib/reel/media-binaries.js";
 import { advanceRenderJob, assertCinematicMotion, isSupportedReelVoice, ReelPipelineError, sceneDurations, type ReelDeps, type RenderJob, type StoredArtifact } from "../api/_lib/reel/reel-pipeline.js";
-import { authorizeCinematicQuote, cinematicClipSeconds, cinematicConfig, cinematicMaxUsd } from "../api/_lib/reel/reel-cinematic.js";
-import { pollWavespeedShot, submitWavespeedShot, wavespeedVisualCapUsd } from "../api/_lib/reel/wavespeed-video.js";
+import { authorizeCinematicQuote, cinematicClipPrompt, cinematicClipSeconds, cinematicConfig, cinematicMaxUsd, readCinematicQuote } from "../api/_lib/reel/reel-cinematic.js";
+import { pollWavespeedShot, submitWavespeedShot, WAVESPEED_BRAND_MODEL, wavespeedVisualCapUsd } from "../api/_lib/reel/wavespeed-video.js";
 import { REALTIME_NARRATION_MODEL } from "../api/_lib/reel/openai-realtime-voice.js";
+import { brandReelTreatment } from "../api/_lib/reel/reel-art-direction.js";
 
 const budgetConfig = cinematicConfig({ REEL_CINEMATIC_PROVIDER: "WAVESPEED", WAVESPEED_API_KEY: "test-key" });
+assert.match(cinematicClipPrompt("Mostra il percorso.", undefined, true, undefined, [], "DIAGRAM"), /vector-style motion graphics/);
+assert.match(cinematicClipPrompt("Mostra un pulsante.", undefined, true, undefined, [], "INTERFACE"), /illustrated product demo/i);
+assert.match(cinematicClipPrompt("Mostra la porta.", undefined, true), /Live-action editorial B-roll/);
 assert.equal(isSupportedReelVoice({ model: REALTIME_NARRATION_MODEL, voice: "marin" }), true);
 assert.equal(isSupportedReelVoice({ model: REALTIME_NARRATION_MODEL, voice: "marin", blocked: {code: "VOICE", message: "not validated"} }), false);
 assert.deepEqual(budgetConfig?.hosts, ["cdn.wavespeed.ai", "static.wavespeed.ai", "d2h7xmz5gqybh9.cloudfront.net"]);
-assert.deepEqual(authorizeCinematicQuote(budgetConfig, { minSeconds: 30, maxSeconds: 30 }, 0.62), { provider: "WAVESPEED", capUsd: 0.62, rateUsd: 0.02, fixedDurationSeconds: 30 });
+const brandQuote = authorizeCinematicQuote(budgetConfig, { minSeconds: 30, maxSeconds: 30 }, 0.51);
+assert.deepEqual(readCinematicQuote(brandQuote), { provider: "WAVESPEED", capUsd: 0.51, rateUsd: 0.02, fixedDurationSeconds: 30, videoModel: WAVESPEED_BRAND_MODEL });
+assert.equal(brandReelTreatment("Infografica ad alto contrasto"), "DIAGRAM");
+assert.equal(brandReelTreatment("Interfaccia illustrata"), "INTERFACE");
+assert.equal(brandReelTreatment("Palette verde scuro"), "CARTOON");
 assert.throws(() => authorizeCinematicQuote(budgetConfig, { minSeconds: 15, maxSeconds: 25 }, 0.62), /REEL_DURATION_INVALID/);
 assert.throws(() => authorizeCinematicQuote(budgetConfig, { minSeconds: 15, maxSeconds: 40 }, 0.62), /REEL_DURATION_INVALID/);
 assert.equal(cinematicConfig({ REEL_CINEMATIC_PROVIDER: "WAVESPEED" }), null);
 assert.equal(wavespeedVisualCapUsd(), 0.41);
+assert.equal(wavespeedVisualCapUsd(WAVESPEED_BRAND_MODEL), 0.30);
 const sent: string[] = [];
 let quoteUsd = 0.17;
 const fakeWave: typeof fetch = async (input, init) => {
@@ -35,8 +44,20 @@ const fakeWave: typeof fetch = async (input, init) => {
 await assert.rejects(submitWavespeedShot("test-key", 0, "A key turns in a lock.", fakeWave), /REEL_CINEMATIC_QUOTE_CHANGED/);
 assert.equal(sent.length, 1, "an over-budget quote never submits generation");
 quoteUsd = 0.16;
-const waveId = await submitWavespeedShot("test-key", 0, "A key turns in a lock.", fakeWave);
-assert.equal(await pollWavespeedShot("test-key", waveId, fakeWave), "https://cdn.wavespeed.ai/example.mp4");
+const wave = await submitWavespeedShot("test-key", 0, "A key turns in a lock.", fakeWave);
+assert.deepEqual(wave, { requestId: "fake-shot", costUsd: 0.16 });
+assert.equal(await pollWavespeedShot("test-key", wave.requestId, fakeWave), "https://cdn.wavespeed.ai/example.mp4");
+const brandedWave = await submitWavespeedShot("test-key", 0, "Cartoon locks.", async (url, init) => {
+  const body = JSON.parse(String(init?.body));
+  if (String(url).endsWith("/model/price")) {
+    assert.equal(body.model_id, WAVESPEED_BRAND_MODEL);
+    assert.equal(body.input.duration, undefined);
+    return Response.json({ code: 200, data: { model_id: WAVESPEED_BRAND_MODEL, currency: "USD", discounted_price: 0.04 } });
+  }
+  assert.ok(String(url).endsWith(WAVESPEED_BRAND_MODEL));
+  return Response.json({ code: 200, data: { id: "brand-shot" } });
+}, WAVESPEED_BRAND_MODEL);
+assert.deepEqual(brandedWave, { requestId: "brand-shot", costUsd: 0.04 });
 import { unsupportedScriptClaims, validateReelScript, type ReelScript, type ReelSource } from "../api/_lib/reel/reel-script.js";
 import { classifyRenderError } from "../api/_lib/reel/render-jobs.js";
 
@@ -192,7 +213,8 @@ try {
     brand: { profileType: "PERSONAL_BRAND", palette: ["#184633", "#d9a64c"], accent: "#184633", fonts: [], visualStyle: null },
   };
   storyboard.scenes[0].motion = { kind: "TOUCH", at: 0.35, x: 0.43, y: 0.42, targetX: 0.43, targetY: 0.42 };
-  storyboard.scenes[1].motion = { kind: "LINK", at: 0.3, x: 0.28, y: 0.33, targetX: 0.67, targetY: 0.48 };
+  storyboard.visualTreatment = "CARTOON";
+  storyboard.scenes[1].motion = { kind: "COMPARE", at: 0.3, x: 0.28, y: 0.38, targetX: 0.67, targetY: 0.38 };
   storyboard.scenes[3].motion = { kind: "CONFIRM", at: 0.4, x: 0.54, y: 0.5, targetX: 0.54, targetY: 0.5 };
   const movingJob: RenderJob = { ...job, id: "88888888-8888-4888-8888-888888888888", cinematic: { rateUsd, capUsd }, step: "VISUALS",
     steps_completed: 2, cost_usd: 0.08, artifacts: { script: storyboard, voice: job.artifacts.voice } };
@@ -200,13 +222,14 @@ try {
   const submitted: number[] = [];
   const clipPrompts: string[] = [];
   const cinematicDeps: ReelDeps = { ...deps, generateSceneImage: async () => { throw new Error("unexpected still"); }, cinematic: {
-    async submit({ prompt, seconds }) {
-      assert.match(prompt, /vertical 9:16/);
+    async submit({ prompt, seconds, quote, quotedCostUsd }) {
+      assert.match(prompt, /vertical 9:16/i);
+      assert.match(prompt, /2D motion-design cartoon/);
       assert.match(prompt, /#184633, #d9a64c/);
       assert.match(prompt, /orient the working end toward the contact point/);
       clipPrompts.push(prompt);
       submitted.push(seconds);
-      return `request-${submitted.length}`;
+      return { requestId: `request-${submitted.length}`, costUsd: quote.videoModel ? 0.04 : quotedCostUsd };
     },
     async collect(renderJob, index) { return canCollect ? store(renderJob, `clip-${index}.mp4`, readFileSync(clipPath), "video/mp4") : null; },
   } };
@@ -233,7 +256,7 @@ try {
   ] };
   const budgetJob: RenderJob = { ...movingJob, id: "99999999-9999-4999-8999-999999999999", cost_usd: 0.08,
     duration: { minSeconds: 30, maxSeconds: 30, source: "CONTENT" },
-    cinematic: { provider: "WAVESPEED", capUsd: 0.62, rateUsd: 0.02, fixedDurationSeconds: 30 }, artifacts: { script: budgetScript } };
+    cinematic: brandQuote, artifacts: { script: budgetScript } };
   budgetJob.step = "VOICE";
   budgetJob.kind = "REEL_FACELESS";
   budgetJob.dry_run = false;
@@ -247,8 +270,8 @@ try {
     assert.equal(submitted.length, shot, "WaveSpeed submits at most one new clip per pass");
     assert.equal(result.state, shot === 6 ? "READY_FOR_REVIEW" : "RUNNING");
   }
-  assert.deepEqual(submitted, [8, 5, 5, 5, 5, 5]);
-  assert.ok(Math.abs(budgetJob.cost_usd - 0.49) < 1e-8, "one opening shot and five regular WaveSpeed shots are costed separately");
+  assert.deepEqual(submitted, [5, 5, 5, 5, 5, 5]);
+  assert.ok(Math.abs(budgetJob.cost_usd - 0.32) < 1e-8, "the submitted quotes, not configured ceilings, are recorded for all six clips");
   assert.equal(budgetJob.artifacts.scenes?.filter((scene) => scene.kind === "VIDEO").length, 6);
   assert.equal(budgetJob.artifacts.video?.probe.durationSeconds, 30);
   assert.ok(budgetJob.artifacts.voice && budgetJob.artifacts.voice.tempo! < 1);
