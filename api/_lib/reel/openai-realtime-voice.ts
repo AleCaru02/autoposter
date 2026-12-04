@@ -40,7 +40,7 @@ function wav(pcm: Buffer) {
   return Buffer.concat([header, pcm]);
 }
 
-export function synthesizeRealtimeNarration(input: { apiKey: string; text: string; tone?: string | null; voice?: string; targetSeconds?: number; speed?: number; connect?: Connector }) {
+export function synthesizeRealtimeNarration(input: { apiKey: string; text: string; tone?: string | null; voice?: string; targetSeconds?: number; connect?: Connector }) {
   const text = input.text.trim();
   if (text.length < 20 || text.length > 4_000) throw new Error("REEL_TTS_INPUT_INVALID");
   const voice = input.voice === "cedar" ? "cedar" : "marin";
@@ -71,7 +71,7 @@ export function synthesizeRealtimeNarration(input: { apiKey: string; text: strin
           input: [{ type: "message", role: "user", content: [{ type: "input_text", text }] }],
           output_modalities: ["audio"],
           max_output_tokens: MAX_OUTPUT_TOKENS,
-          audio: { output: { voice, format: { type: "audio/pcm", rate: SAMPLE_RATE }, ...(input.speed ? { speed: input.speed } : {}) } },
+          audio: { output: { voice, format: { type: "audio/pcm", rate: SAMPLE_RATE } } },
         },
       }));
     });

@@ -99,7 +99,7 @@ export async function enqueueReelJob(sql: Sql, input: ReelRequest & { requestedB
       and state in ('QUEUED','RUNNING') and coalesce((input->>'dryRun')::boolean,false)=${dryRun}
     order by created_at limit 1` as unknown as Promise<Array<{ id: string; state: string; created: boolean; cinematic: boolean; design_mode: string | null; voice_trial: boolean }>>;
   const reuse = (job: Awaited<ReturnType<typeof activeForSource>>[number]) => {
-    if (Boolean(job.cinematic) !== Boolean(input.cinematic) || (job.design_mode ?? undefined) !== input.designMode || job.voice_trial !== Boolean(input.voiceTrial))
+    if (Boolean(job.cinematic) !== Boolean(input.cinematic) || (job.design_mode ?? undefined) !== input.designMode || Boolean(job.voice_trial) !== Boolean(input.voiceTrial))
       throw new Error("REEL_CINEMATIC_SOURCE_BUSY");
     return job;
   };
@@ -175,6 +175,24 @@ export async function requeueDeniedReelVoice(sql: Sql, profileId: string, jobId:
       and artifacts ? 'script' and attempt_count < max_attempts
     returning id::text` as unknown as Array<{ id: string }>;
   return rows[0];
+}
+
+export async function requeueSavedRealtimeVoice(sql: Sql, profileId: string, jobId: string) {
+  const [job] = await sql`
+    update public.render_jobs job
+    set state='QUEUED', next_attempt_at=clock_timestamp(), claim_token=null, lease_expires_at=null, completed_at=null,
+        artifacts=(job.artifacts - 'voice') || jsonb_build_object('voiceTimingSource', usage.metadata#>'{cached_result,voice}'),
+        last_error_code=null, last_error_message=null, updated_at=clock_timestamp()
+    from public.capability_usage_events usage
+    where job.id=${jobId}::uuid and job.profile_id=${profileId}::uuid and job.state='FAILED' and job.step='VOICE'
+      and job.input->>'voiceTrial'='true' and job.attempt_count < job.max_attempts and not (job.artifacts ? 'voiceTimingSource')
+      and job.last_error_code in ('REEL_VOICE_TOO_LONG','REEL_VOICE_PAUSE_TOO_LONG','OPENAI_REALTIME_VOICE_PROVIDER_ERROR')
+      and usage.profile_id=job.profile_id and usage.capability_key='ai.voice.tts' and usage.state='COMMITTED'
+      and usage.idempotency_key='reel-tts:v1:' || job.id::text
+      and usage.metadata#>>'{cached_result,voice,model}'=${REALTIME_NARRATION_MODEL}
+      and usage.metadata#>>'{cached_result,voice,blocked,code}' in ('REEL_VOICE_TOO_LONG','REEL_VOICE_PAUSE_TOO_LONG')
+    returning job.id::text` as unknown as Array<{ id: string }>;
+  return job;
 }
 
 export async function requeueExpiredDesignRender(sql: Sql, profileId: string, jobId: string) {
@@ -306,6 +324,9 @@ export async function listRenderJobs(sql: Sql, profileId: string) {
            job.last_error_code, job.last_error_message, job.cost_usd::float8 as cost_usd, job.created_at, job.updated_at, job.completed_at,
            job.source_variant_id::text, job.output_variant_id::text, coalesce((job.input->>'dryRun')::boolean,false) as dry_run, job.kind, (job.input ? 'cinematic') as cinematic, job.input->>'designMode' as design_mode,
            (job.input->>'voiceTrial'='true') as voice_trial,
+           (job.state='FAILED' and job.step='VOICE' and job.input->>'voiceTrial'='true'
+             and job.last_error_code in ('REEL_VOICE_TOO_LONG','REEL_VOICE_PAUSE_TOO_LONG','OPENAI_REALTIME_VOICE_PROVIDER_ERROR')
+             and not (job.artifacts ? 'voiceTimingSource') and job.attempt_count < job.max_attempts) as voice_trial_fit_available,
            (job.state='READY_FOR_REVIEW' and job.input->>'designMode'='COMPARE' and not (job.input ? 'voiceTrial') and job.artifacts ? 'saraSample') as voice_trial_available,
            (job.state='RUNNING' and job.step='RENDER' and job.input->>'designMode' in ('OPENAI','COMPARE')
              and job.lease_expires_at < clock_timestamp() and job.attempt_count < job.max_attempts) as render_lease_expired,

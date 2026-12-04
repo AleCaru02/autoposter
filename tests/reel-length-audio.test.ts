@@ -210,6 +210,24 @@ try {
   const newJob = (id: string): RenderJob => ({ id, profile_id: "22222222-2222-4222-8222-222222222222", source_variant_id: null, step: "SCRIPT", steps_completed: 0, steps_total: 5, attempt_count: 1, max_attempts: 3, claim_token: "44444444-4444-4444-8444-444444444444", artifacts: {}, cost_usd: 0, dry_run: false, duration: { minSeconds: 30, maxSeconds: 35, source: "CONTENT" } });
   const stopBeforeVisuals = { deadlineAt: 1_000_000, reserveMs: { VISUALS: 10_000_000 } };
 
+  {
+    const calls = { script: 0, tts: 0, images: 0, saved: 0, cost: 0 };
+    const saved = join(dir, "realtime-with-pauses.wav");
+    const sourceSignal = "aevalsrc=if(lt(mod(t\\,4)\\,0.65)\\,0\\,0.13*sin(2*PI*230*t)):s=24000:d=34";
+    assert.equal((await runMediaBinary("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", sourceSignal, saved], { timeoutMs: 30_000 })).code, 0);
+    const audio = readFileSync(saved);
+    const url = "https://t/previously-paid-voice";
+    blobs.set(url, audio);
+    const job: RenderJob = { ...newJob("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef"), step: "VOICE", steps_completed: 1, designMode: "COMPARE", voiceTrial: true,
+      artifacts: { script: shortScript, voiceTimingSource: { url, sizeBytes: audio.length, contentType: "audio/wav", seconds: 34, rawSeconds: 34, model: "gpt-realtime-2.1-mini", voice: "marin", tempo: 1 } } };
+    const deps = makeDeps([], 30, calls);
+    deps.metered = async () => assert.fail("saving an already generated voice must not buy another generation");
+    await advanceRenderJob(job, deps, stopBeforeVisuals);
+    assert.equal(job.step, "VISUALS");
+    assert.ok(job.artifacts.voice && job.artifacts.voice.seconds >= 29 && job.artifacts.voice.seconds < 30);
+    assert.equal(calls.cost, 0);
+  }
+
   // Repeated shots are corrected before buying narrations or clips.
   {
     const calls = { script: 0, tts: 0, images: 0, saved: 0, cost: 0 };

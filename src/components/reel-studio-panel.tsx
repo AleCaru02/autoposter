@@ -29,6 +29,7 @@ type RenderJobView = {
   design_mode?: "OPENAI" | "COMPARE" | null;
   voice_trial?: boolean;
   voice_trial_available?: boolean;
+  voice_trial_fit_available?: boolean;
   render_lease_expired?: boolean;
   voice_timing_retry_exhausted?: boolean;
   clip_retry_exhausted?: boolean;
@@ -302,13 +303,14 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     } finally { setBusy(false); }
   }
 
-  async function recoverJob(jobId: string, step: "voice" | "clips" | "review" | "resume") {
+  async function recoverJob(jobId: string, step: "voice" | "voice-audio" | "clips" | "review" | "resume") {
     setBusy(true); setError(null); setEnqueueNotice(null);
     try {
       const path = step === "resume" ? "resume" : `recover-${step}`;
       const result = await api(`/api/render/${path}`, { method: "POST", body: JSON.stringify({ profileId, jobId }) });
       if (!result.ok) throw new Error("REEL_VOICE_RECOVERY_UNAVAILABLE");
       setEnqueueNotice(step === "voice" ? "Il Reel riparte dalla voce italiana. Il copione e il tetto di spesa restano quelli del lavoro originale."
+        : step === "voice-audio" ? "Il sito adatta la traccia Realtime già generata e riprende il confronto con Sara."
         : step === "clips" ? "Il Reel riparte dalle clip. Il sistema riusa quelle già richieste e genera le altre una alla volta."
           : step === "resume" ? "L’elaborazione riprende dallo stesso punto, con il tetto di spesa originale."
             : "Il video è già montato. Sto completando il salvataggio in Revisione.");
@@ -415,7 +417,8 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
           {job.state === "FAILED" && job.cinematic && (/^REEL_SARA_HTTP_(401|403|404)$/.test(job.last_error_code ?? "") ||
             (job.last_error_code === "REEL_VOICE_TOO_LONG" && !job.voice_timing_retry_exhausted)) &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice")}>{job.last_error_code === "REEL_VOICE_TOO_LONG" ? "Riprova con voce più breve" : "Riprendi con voce alternativa"}</button>}
-          {job.state === "FAILED" && job.design_mode && !job.voice_timing_retry_exhausted && (/^REEL_VOICE_(TOO_LONG|TOO_SHORT|PAUSE_TOO_LONG)$/.test(job.last_error_code ?? "") || (job.voice_trial && job.last_error_code === "REEL_VOICE_SCRIPT_MISMATCH")) &&
+          {job.voice_trial_fit_available && <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice-audio")}>Adatta la traccia Realtime già generata</button>}
+          {job.state === "FAILED" && job.design_mode && !job.voice_trial_fit_available && !job.voice_timing_retry_exhausted && (/^REEL_VOICE_(TOO_LONG|TOO_SHORT|PAUSE_TOO_LONG)$/.test(job.last_error_code ?? "") || (job.voice_trial && job.last_error_code === "REEL_VOICE_SCRIPT_MISMATCH")) &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice")}>{job.last_error_code === "REEL_VOICE_SCRIPT_MISMATCH" ? "Riprova lo stesso copione" : "Adatta la voce a 30 secondi"}</button>}
           {job.state === "FAILED" && job.cinematic && /^(REEL_WAVESPEED_HTTP_429|REEL_CINEMATIC_MEDIA_HOST_UNTRUSTED)$/.test(job.last_error_code ?? "") && !job.clip_retry_exhausted &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "clips")}>Riprendi le clip</button>}

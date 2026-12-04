@@ -8,7 +8,7 @@ import { CapabilityMeter } from "./capability-meter.js";
 import { generateReelScript } from "./reel-script.js";
 import { synthesizeSaraNarration } from "./sara-tts.js";
 import { synthesizeRealtimeNarration } from "./openai-realtime-voice.js";
-import { fixedNarrationSpeed, synthesizeNarration } from "./openai-tts.js";
+import { synthesizeNarration } from "./openai-tts.js";
 import { assessItalianNarration } from "./reel-voice-comparison.js";
 import { fetchArtifact, storeReelArtifact } from "./reel-storage.js";
 import { finalizeRenderJob, saveRenderStep } from "./render-jobs.js";
@@ -264,7 +264,7 @@ export function createReelRuntime(env: ReelRuntimeEnv): ReelDeps {
     async synthesizeDesign(text, tone, policy, previousSeconds, voiceTrial) {
       if (voiceTrial) {
         const targetSeconds = policy.maxSeconds - 1;
-        return realtimeVoice({ apiKey, text, tone, targetSeconds, ...(previousSeconds ? { speed: fixedNarrationSpeed(targetSeconds, previousSeconds) } : {}) });
+        return realtimeVoice({ apiKey, text, tone, targetSeconds });
       }
       const { audio, model, voice, requestId } = await synthesizeNarration({ apiKey, text, tone, targetSeconds: policy.maxSeconds - 1, previousSeconds });
       return { value: { audio, model, voice }, usage: [{ operation: "REEL_TTS", model, inputTokens: null,

@@ -63,6 +63,7 @@ export type ReelArtifacts = {
   voiceRecovery?: true;
   voiceTimingRetry?: true;
   voiceTimingPreviousSeconds?: number;
+  voiceTimingSource?: ReelVoiceArtifact;
   clipThrottleRetryIndex?: number;
   video?: StoredArtifact & { probe: ReelProbe; renderMs: number; loudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb" | "lra">; narrationLoudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb">; narrationPauseSeconds?: number };
   cover?: StoredArtifact;
@@ -238,6 +239,30 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
   return { artifacts: { ...job.artifacts, script: { ...script, direction: context.source.direction }, lengthControl }, cost };
 }
 
+async function fitSavedRealtimeVoice(job: RenderJob, deps: ReelDeps, source: ReelVoiceArtifact) {
+  const dir = mkdtempSync(join(tmpdir(), "reel-realtime-fit-"));
+  try {
+    const raw = join(dir, source.contentType === "audio/wav" ? "voice.wav" : "voice.mp3");
+    const compact = join(dir, "compact.wav");
+    const output = join(dir, "voice-fit.mp3");
+    writeFileSync(raw, await deps.fetchArtifact(source.url));
+    const ffmpeg = await runMediaBinary("ffmpeg", ["-y", "-loglevel", "error", "-i", raw, "-af",
+      "silenceremove=start_periods=1:start_duration=0.015:start_threshold=-48dB:start_silence=0.10:stop_periods=-1:stop_duration=0.30:stop_threshold=-46dB:stop_silence=0.22", compact], { timeoutMs: 35_000 });
+    if (ffmpeg.code !== 0) throw new ReelPipelineError("REEL_VOICE_TRIAL_FIT_FAILED", false);
+    const fit = planVoiceFit(await probeAudioSeconds(compact), jobDurationPolicy(job), 30);
+    if (fit.action === "BLOCK") throw new ReelPipelineError(fit.code, false, fit.message);
+    const tempo = "tempo" in fit ? fit.tempo : 1;
+    await changeAudioTempo(compact, output, tempo);
+    const seconds = await probeAudioSeconds(output);
+    const mix = narrationMixFilter(await measureLoudness(output, REEL_NARRATION_FILTER));
+    const pause = await longestNarrationPause(output, 30, mix);
+    if (pause > REEL_MAX_VOICE_PAUSE_SECONDS) throw new ReelPipelineError("REEL_VOICE_PAUSE_TOO_LONG", false, narrationPauseMessage(pause));
+    const stored = await deps.store(job, "voice-fit.mp3", readFileSync(output), "audio/mpeg");
+    const voice: ReelVoiceArtifact = { ...stored, seconds, rawSeconds: source.rawSeconds, model: source.model, voice: source.voice, tempo, tailSeconds: Math.max(0, 30 - seconds) };
+    return { artifacts: { ...job.artifacts, voice }, cost: 0 };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
 export async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelContext, capUsd: number) {
   const script = job.artifacts.script;
   if (!script) throw new ReelPipelineError("REEL_SCRIPT_MISSING", false);
@@ -245,6 +270,7 @@ export async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelCont
   const existing = job.artifacts.voice;
   if (existing?.blocked) throw new ReelPipelineError(existing.blocked.code, false, existing.blocked.message);
   if (existing) return { artifacts: job.artifacts, cost: 0 }; // resume: already paid and persisted
+  if (job.voiceTrial && job.artifacts.voiceTimingSource) return fitSavedRealtimeVoice(job, deps, job.artifacts.voiceTimingSource);
   assertWithinJobCap(job, REEL_COST_RESERVE_USD.voice + (job.kind === "REEL_AVATAR" ? 0 : visualCostReserve(job, script.scenes.length, policy)), capUsd);
   const text = narrationText(script);
   const result = await deps.metered<ReelVoiceArtifact>({
