@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { fixedNarrationSpeed, synthesizeNarration } from "../api/_lib/reel/openai-tts.js";
 import { REALTIME_NARRATION_MODEL, reelUsesRealtimeVoice, synthesizeRealtimeNarration } from "../api/_lib/reel/openai-realtime-voice.js";
+import { assessItalianNarration } from "../api/_lib/reel/reel-voice-comparison.js";
 
 const script = "Test isolato della voce italiana, senza chiamate al provider.";
 const fetchFailure = (code: string) => new TypeError("fetch failed", { cause: Object.assign(new Error("network fixture"), { code }) });
@@ -45,6 +46,19 @@ assert.equal(uncertain.calls(), 1, "a possibly delivered request must never be r
 const limited = fixture([Response.json({ error: { code: "rate_limit_exceeded" } }, { status: 429 })]);
 await assert.rejects(() => synthesizeNarration({ apiKey: "test-key", text: script, fetcher: limited.fetcher }), /OPENAI_TTS_HTTP_429/);
 assert.equal(limited.calls(), 1);
+
+const comparison = await assessItalianNarration("test-key", Uint8Array.of(1), Uint8Array.of(2), async (_url, init) => {
+  const body = JSON.parse(String(init?.body));
+  const tracks = body.messages[1].content.filter((part: { type: string }) => part.type === "input_audio");
+  assert.equal(tracks.length, 2);
+  assert.deepEqual(tracks.map((part: { input_audio: { data: string } }) => part.input_audio.data).sort(), ["AQ==", "Ag=="]);
+  assert.doesNotMatch(JSON.stringify(body.messages), /Sara|Realtime/i, "the judge does not receive model labels");
+  const winner = tracks[0].input_audio.data === "AQ==" ? "A" : "B";
+  return Response.json({ choices: [{ message: { content: JSON.stringify({ winner, note: "Cadenza più scorrevole." }) } }],
+    usage: { prompt_tokens: 720, completion_tokens: 40, prompt_tokens_details: { audio_tokens: 600 } } });
+});
+assert.equal(comparison.value.winner, "REALTIME");
+assert.equal(comparison.value.costUsd, 0.0199);
 
 assert.equal(reelUsesRealtimeVoice(undefined), true);
 assert.equal(reelUsesRealtimeVoice("speech"), false);

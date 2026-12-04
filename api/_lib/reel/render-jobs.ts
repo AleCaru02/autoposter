@@ -43,6 +43,7 @@ function toJob(row: JobRow): RenderJob {
     duration: inputDuration(row.input),
     cinematic: readCinematicQuote((row.input as { cinematic?: unknown } | null)?.cinematic),
     designMode: designMode === "OPENAI" || designMode === "COMPARE" ? designMode : undefined,
+    voiceTrial: (row.input as { voiceTrial?: unknown } | null)?.voiceTrial === true,
     kind: row.kind === "REEL_AVATAR" ? "REEL_AVATAR" : "REEL_FACELESS",
   };
 }
@@ -63,7 +64,18 @@ export async function findRequestedReelJob(sql: Sql, input: ReelRequest) {
   return rows[0];
 }
 
-export async function enqueueReelJob(sql: Sql, input: ReelRequest & { requestedBy: string | null; duration?: unknown; cinematic?: CinematicQuote; designMode?: RenderJob["designMode"] }) {
+export async function voiceTrialSource(sql: Sql, profileId: string, jobId: string) {
+  const [source] = await sql`
+    select source_variant_id::text, jsonb_build_object('script', artifacts->'script', 'saraSample', artifacts->'saraSample') as artifacts
+    from public.render_jobs
+    where id=${jobId}::uuid and profile_id=${profileId}::uuid and state='READY_FOR_REVIEW' and kind='REEL_FACELESS'
+      and input->>'designMode'='COMPARE' and not (input ? 'voiceTrial')
+      and jsonb_typeof(artifacts->'script')='object' and jsonb_typeof(artifacts->'saraSample')='object'` as unknown as
+    Array<{ source_variant_id: string; artifacts: Pick<ReelArtifacts, "script" | "saraSample"> }>;
+  return source?.source_variant_id && source.artifacts.script && source.artifacts.saraSample ? source : null;
+}
+
+export async function enqueueReelJob(sql: Sql, input: ReelRequest & { requestedBy: string | null; duration?: unknown; cinematic?: CinematicQuote; designMode?: RenderJob["designMode"]; voiceTrial?: Pick<ReelArtifacts, "script" | "saraSample"> }) {
   const confirmed = await findRequestedReelJob(sql, input);
   if (confirmed) return confirmed;
   const kind = input.kind ?? "REEL_FACELESS";
@@ -82,12 +94,12 @@ export async function enqueueReelJob(sql: Sql, input: ReelRequest & { requestedB
   // One active job per source (unique partial index render_jobs_one_active_per_source): a double
   // click or a second tab with a new requestId gets the job already running, never a second paid run.
   const activeForSource = () => sql`
-    select id::text, state, false as created, (input ? 'cinematic') as cinematic, input->>'designMode' as design_mode from public.render_jobs
+    select id::text, state, false as created, (input ? 'cinematic') as cinematic, input->>'designMode' as design_mode, (input ? 'voiceTrial') as voice_trial from public.render_jobs
     where profile_id=${input.profileId}::uuid and source_variant_id=${input.sourceVariantId}::uuid and kind=${kind}
       and state in ('QUEUED','RUNNING') and coalesce((input->>'dryRun')::boolean,false)=${dryRun}
-    order by created_at limit 1` as unknown as Promise<Array<{ id: string; state: string; created: boolean; cinematic: boolean; design_mode: string | null }>>;
+    order by created_at limit 1` as unknown as Promise<Array<{ id: string; state: string; created: boolean; cinematic: boolean; design_mode: string | null; voice_trial: boolean }>>;
   const reuse = (job: Awaited<ReturnType<typeof activeForSource>>[number]) => {
-    if (Boolean(job.cinematic) !== Boolean(input.cinematic) || (job.design_mode ?? undefined) !== input.designMode)
+    if (Boolean(job.cinematic) !== Boolean(input.cinematic) || (job.design_mode ?? undefined) !== input.designMode || job.voice_trial !== Boolean(input.voiceTrial))
       throw new Error("REEL_CINEMATIC_SOURCE_BUSY");
     return job;
   };
@@ -99,9 +111,10 @@ export async function enqueueReelJob(sql: Sql, input: ReelRequest & { requestedB
   if ((active[0]?.count ?? 0) >= 3) throw new Error("REEL_QUEUE_FULL");
   try {
     const rows = await sql`
-      insert into public.render_jobs (profile_id,source_variant_id,kind,steps_total,idempotency_key,input,requested_by)
+      insert into public.render_jobs (profile_id,source_variant_id,kind,steps_total,idempotency_key,input,requested_by,step,steps_completed,artifacts)
       values (${input.profileId}::uuid,${input.sourceVariantId}::uuid,${kind},${stepsTotal},${reelRequestKey(input)},
-              ${JSON.stringify({ sourceVariantId: input.sourceVariantId, dryRun, duration, cinematic: input.cinematic, designMode: input.designMode })}::jsonb,${input.requestedBy})
+              ${JSON.stringify({ sourceVariantId: input.sourceVariantId, dryRun, duration, cinematic: input.cinematic, designMode: input.designMode, ...(input.voiceTrial ? { voiceTrial: true } : {}) })}::jsonb,
+              ${input.requestedBy},${input.voiceTrial ? "VOICE" : "SCRIPT"},${input.voiceTrial ? 1 : 0},${JSON.stringify(input.voiceTrial ?? {})}::jsonb)
       on conflict (idempotency_key) do update set updated_at=public.render_jobs.updated_at
       returning id::text, state, (xmax = 0) as created` as unknown as Array<{ id: string; state: string; created: boolean }>;
     return rows[0];
@@ -149,7 +162,7 @@ export async function requeueDeniedReelVoice(sql: Sql, profileId: string, jobId:
   const rows = await sql`
     update public.render_jobs
     set state='QUEUED', next_attempt_at=clock_timestamp(), claim_token=null, lease_expires_at=null,
-        artifacts=case when last_error_code in ('REEL_VOICE_TOO_LONG','REEL_VOICE_TOO_SHORT','REEL_VOICE_PAUSE_TOO_LONG') then
+        artifacts=case when last_error_code in ('REEL_VOICE_TOO_LONG','REEL_VOICE_TOO_SHORT','REEL_VOICE_PAUSE_TOO_LONG','REEL_VOICE_SCRIPT_MISMATCH') then
           (artifacts - 'voice') || jsonb_build_object('voiceTimingRetry', true, 'voiceTimingPreviousSeconds', artifacts->'voice'->'rawSeconds')
           else artifacts || '{"voiceRecovery":true}'::jsonb end, updated_at=clock_timestamp(),
         last_error_code=null, last_error_message=null
@@ -157,7 +170,8 @@ export async function requeueDeniedReelVoice(sql: Sql, profileId: string, jobId:
       and ((input ? 'cinematic' and last_error_code in ('REEL_SARA_HTTP_401','REEL_SARA_HTTP_403','REEL_SARA_HTTP_404') and not (artifacts ? 'voiceRecovery'))
         or (not (artifacts ? 'voiceTimingRetry') and (
           (input ? 'cinematic' and last_error_code='REEL_VOICE_TOO_LONG')
-          or (input->>'designMode' in ('OPENAI','COMPARE') and last_error_code in ('REEL_VOICE_TOO_LONG','REEL_VOICE_TOO_SHORT','REEL_VOICE_PAUSE_TOO_LONG')))))
+          or (input->>'designMode' in ('OPENAI','COMPARE') and last_error_code in ('REEL_VOICE_TOO_LONG','REEL_VOICE_TOO_SHORT','REEL_VOICE_PAUSE_TOO_LONG'))
+          or (input->>'voiceTrial'='true' and last_error_code='REEL_VOICE_SCRIPT_MISMATCH'))))
       and artifacts ? 'script' and attempt_count < max_attempts
     returning id::text` as unknown as Array<{ id: string }>;
   return rows[0];
@@ -261,7 +275,8 @@ export async function finalizeRenderJob(sql: Sql, job: RenderJob, context: ReelC
     sql`insert into public.assets (id,profile_id,content_id,source,kind,name,storage_url,mime_type,tags,metadata,model,cost_eur,width,height,format,quality_status,identity_status,updated_at)
         select ${videoAssetId}::uuid,${job.profile_id}::uuid,${context.contentId}::uuid,'REEL_RENDER','VIDEO',${`reel-${job.id}.mp4`},${video.url},'video/mp4',${tags}::jsonb,
                 ${JSON.stringify({ render_job_id: job.id, probe: video.probe, audio_qa: { longest_narration_pause_seconds: video.narrationPauseSeconds, loudness: video.loudness }, render_ms: video.renderMs, storage_mode: storageMode, creative_direction: script.direction ?? context.source.direction, narration: artifacts.voice ? { model: artifacts.voice.model, voice: artifacts.voice.voice, seconds: artifacts.voice.seconds } : null,
-                  ...(job.designMode ? { design_renderer: "remotion-vector", sara_sample_url: artifacts.saraSample?.url, openai_cost_usd: job.cost_usd } : {}) })}::jsonb,
+                  ...(job.designMode ? { design_renderer: "remotion-vector", sara_sample_url: artifacts.saraSample?.url, openai_cost_usd: job.cost_usd,
+                    voice_assessment: artifacts.voiceAssessment } : {}) })}::jsonb,
                 'ffmpeg-4.1-libx264',${costEur},${video.probe.width},${video.probe.height},'9:16','PASS',${identityStatus},now()
         where exists (select 1 from public.render_jobs where id=${job.id}::uuid and claim_token=${job.claim_token}::uuid and state='RUNNING')`,
     sql`insert into public.assets (id,profile_id,content_id,source,kind,name,storage_url,mime_type,tags,metadata,model,cost_eur,width,height,format,quality_status,identity_status,updated_at)
@@ -290,6 +305,8 @@ export async function listRenderJobs(sql: Sql, profileId: string) {
     select job.id::text, job.state, job.step, job.steps_completed, job.steps_total, job.attempt_count, job.max_attempts,
            job.last_error_code, job.last_error_message, job.cost_usd::float8 as cost_usd, job.created_at, job.updated_at, job.completed_at,
            job.source_variant_id::text, job.output_variant_id::text, coalesce((job.input->>'dryRun')::boolean,false) as dry_run, job.kind, (job.input ? 'cinematic') as cinematic, job.input->>'designMode' as design_mode,
+           (job.input->>'voiceTrial'='true') as voice_trial,
+           (job.state='READY_FOR_REVIEW' and job.input->>'designMode'='COMPARE' and not (job.input ? 'voiceTrial') and job.artifacts ? 'saraSample') as voice_trial_available,
            (job.state='RUNNING' and job.step='RENDER' and job.input->>'designMode' in ('OPENAI','COMPARE')
              and job.lease_expires_at < clock_timestamp() and job.attempt_count < job.max_attempts) as render_lease_expired,
            (job.artifacts ? 'voiceTimingRetry' or job.attempt_count >= job.max_attempts) as voice_timing_retry_exhausted,
