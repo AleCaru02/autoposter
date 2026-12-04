@@ -39,6 +39,7 @@ function workBudgetMs(env: Record<string, string | undefined> = process.env) {
 }
 /** Minimum time left to start another in-place attempt after a short retry backoff. */
 const MIN_RUN_MS = 120_000;
+const MAX_IN_PLACE_ROUNDS = 12;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -143,14 +144,14 @@ async function driveRenderJob(jobId: string | null, deadlineAt: number, hop: num
   const sql = neon(process.env.DATABASE_URL!);
   const states: string[] = [];
   let target = jobId;
-  for (let round = 0; round < 4; round += 1) {
-    const job = (target ? await claimRenderJob(sql, target) : null) ?? (await claimDueRenderJobs(sql, 1))[0] ?? null;
+  for (let round = 0; round < MAX_IN_PLACE_ROUNDS; round += 1) {
+    const job = target ? await claimRenderJob(sql, target) : (await claimDueRenderJobs(sql, 1))[0];
     if (!job) break;
     const outcome = await runJob(job, deadlineAt);
     states.push(outcome.state);
     if (outcome.state === "YIELDED") {
       const delay = outcome.retryInSeconds ? outcome.retryInSeconds + 1 : 0;
-      if (delay && round < 3 && Date.now() + delay * 1_000 + MIN_RUN_MS < deadlineAt) {
+      if (delay && round + 1 < MAX_IN_PLACE_ROUNDS && Date.now() + delay * 1_000 + MIN_RUN_MS < deadlineAt) {
         await sleep(delay * 1_000);
         target = job.id;
         continue;
@@ -160,7 +161,7 @@ async function driveRenderJob(jobId: string | null, deadlineAt: number, hop: num
     }
     if (outcome.state === "QUEUED" && outcome.retryInSeconds !== null) {
       const waitMs = (outcome.retryInSeconds + 1) * 1_000;
-      if (Date.now() + waitMs + MIN_RUN_MS < deadlineAt) {
+      if (round + 1 < MAX_IN_PLACE_ROUNDS && Date.now() + waitMs + MIN_RUN_MS < deadlineAt) {
         await sleep(waitMs);
         target = job.id;
         continue;
@@ -305,6 +306,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const cinematicUnavailable = !cinematic ? "PROVIDER" : clips?.reason === "ENTITLEMENT_DISABLED" || scripts?.reason === "ENTITLEMENT_DISABLED" ? "PLAN"
         : !clips?.allowed || (scripts && !scripts.allowed) ? "MONTHLY_LIMIT" : Object.keys(cinematicQuotes).length ? null : "QUOTE";
       return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed(), cinematicQuotes, cinematicProvider: provider, cinematicUnavailable }, jobs });
+    }
+
+    if (path === "resume") {
+      if (req.method !== "POST") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
+      if (!readiness.ready) return res.status(409).json({ error: "REEL_ENGINE_NOT_CONFIGURED", missing: readiness.missing });
+      const jobId = String(req.body?.jobId ?? "");
+      if (!UUID.test(jobId)) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
+      const sql = neon(process.env.DATABASE_URL!);
+      const [job] = await sql`
+        select id from public.render_jobs
+        where id=${jobId}::uuid and profile_id=${profileId}::uuid and state='QUEUED'`;
+      if (!job) return res.status(409).json({ error: "REEL_RESUME_UNAVAILABLE" });
+      startReelJob(jobId);
+      return res.status(202).json({ jobId, state: "QUEUED" });
     }
 
     if (path === "recover-voice" || path === "recover-clips" || path === "recover-review") {
