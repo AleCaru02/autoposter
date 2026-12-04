@@ -31,6 +31,7 @@ type RenderJobView = {
   voice_trial?: boolean;
   voice_trial_available?: boolean;
   voice_trial_fit_available?: boolean;
+  audio_level_repair_available?: boolean;
   render_lease_expired?: boolean;
   voice_timing_retry_exhausted?: boolean;
   clip_retry_exhausted?: boolean;
@@ -307,7 +308,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     } finally { setBusy(false); }
   }
 
-  async function recoverJob(jobId: string, step: "voice" | "voice-audio" | "clips" | "review" | "resume") {
+  async function recoverJob(jobId: string, step: "audio-level" | "voice" | "voice-audio" | "clips" | "review" | "resume") {
     setBusy(true); setError(null); setEnqueueNotice(null);
     try {
       const path = step === "resume" ? "resume" : `recover-${step}`;
@@ -315,6 +316,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       if (!result.ok) throw new Error("REEL_VOICE_RECOVERY_UNAVAILABLE");
       setEnqueueNotice(step === "voice" ? "Il Reel riparte dalla voce italiana. Il copione e il tetto di spesa restano quelli del lavoro originale."
         : step === "voice-audio" ? "Il sito adatta la traccia Realtime già generata e riprende il confronto con Sara."
+        : step === "audio-level" ? "Il sito regola il volume del Reel già montato e ripete il controllo tecnico."
         : step === "clips" ? "Il Reel riparte dalle clip. Il sistema riusa quelle già richieste e genera le altre una alla volta."
           : step === "resume" ? "L’elaborazione riprende dallo stesso punto, con il tetto di spesa originale."
             : "Il video è già montato. Sto completando il salvataggio in Revisione.");
@@ -418,6 +420,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
         <footer>
           <small>{new Date(job.created_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}{job.duration_seconds ? ` · ${job.duration_seconds.toFixed(1)} s` : ""} · {job.design_mode ? "API OpenAI" : job.cinematic ? "costo stimato" : "costo"} {job.cost_usd.toFixed(job.design_mode ? 4 : 2)} $</small>
           {job.state === "READY_FOR_REVIEW" && <NavLink className="secondary-button" to="/app/approvazioni">Rivedi e approva</NavLink>}
+          {job.audio_level_repair_available && <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "audio-level")}>Regola il volume e riprendi</button>}
           {job.voice_trial_available && <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void startVoiceTrial(job.id)}>Prova OpenAI Realtime · max 0,12 USD</button>}
           {((job.state === "QUEUED" && job.steps_completed > 0) || job.render_lease_expired) &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "resume")}>Continua elaborazione</button>}

@@ -4,7 +4,7 @@ import { neon } from "@neondatabase/serverless";
 import { waitUntil } from "@vercel/functions";
 import { handleUploadPresigned, type HandleUploadPresignedBody } from "@vercel/blob/client";
 import { advanceRenderJob, ReelPipelineError } from "./_lib/reel/reel-pipeline.js";
-import { claimDueRenderJobs, claimRenderJob, classifyRenderError, enqueueReelJob, failRenderJob, findRequestedReelJob, listRenderJobs, requeueDeniedReelVoice, requeueExpiredDesignRender, requeueInterruptedReelClips, requeueReelReview, requeueSavedRealtimeVoice, voiceTrialSource, yieldRenderJob } from "./_lib/reel/render-jobs.js";
+import { claimDueRenderJobs, claimRenderJob, classifyRenderError, enqueueReelJob, failRenderJob, findRequestedReelJob, listRenderJobs, requeueDeniedReelVoice, requeueExpiredDesignRender, requeueInterruptedReelClips, requeueReelAudioLevel, requeueReelReview, requeueSavedRealtimeVoice, voiceTrialSource, yieldRenderJob } from "./_lib/reel/render-jobs.js";
 import { createReelRuntime, loadReelContext } from "./_lib/reel/reel-runtime.js";
 import { reelStorageConfigured } from "./_lib/reel/reel-storage.js";
 import { importLocalReel, signLocalReelUpload } from "./_lib/reel/local-reel-import.js";
@@ -356,12 +356,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(202).json({ jobId, state: "QUEUED" });
     }
 
-    if (path === "recover-voice" || path === "recover-voice-audio" || path === "recover-clips" || path === "recover-review") {
+    if (path === "recover-audio-level" || path === "recover-voice" || path === "recover-voice-audio" || path === "recover-clips" || path === "recover-review") {
       if (req.method !== "POST") return res.status(405).json({ error: "METHOD_NOT_ALLOWED" });
       if (!readiness.ready) return res.status(409).json({ error: "REEL_ENGINE_NOT_CONFIGURED", missing: readiness.missing });
       const jobId = String(req.body?.jobId ?? "");
       if (!UUID.test(jobId)) return res.status(400).json({ error: "REEL_ENQUEUE_INPUT_INVALID" });
-      const requeue = path === "recover-voice" ? requeueDeniedReelVoice : path === "recover-voice-audio" ? requeueSavedRealtimeVoice : path === "recover-clips" ? requeueInterruptedReelClips : requeueReelReview;
+      const requeue = path === "recover-audio-level" ? requeueReelAudioLevel : path === "recover-voice" ? requeueDeniedReelVoice : path === "recover-voice-audio" ? requeueSavedRealtimeVoice : path === "recover-clips" ? requeueInterruptedReelClips : requeueReelReview;
       const job = await requeue(neon(process.env.DATABASE_URL!), profileId, jobId);
       if (!job) return res.status(409).json({ error: "REEL_VOICE_RECOVERY_UNAVAILABLE" });
       startReelJob(job.id);

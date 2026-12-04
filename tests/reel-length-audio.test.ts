@@ -7,7 +7,7 @@ import { advanceRenderJob, ReelPipelineError, type ReelDeps, type RenderJob, typ
 import { countWords, normalizeDurationPolicy, planVoiceFit, resolveDurationPolicy, scriptTargets } from "../api/_lib/reel/reel-duration.js";
 import { narrationText, scriptLengthInstructions, validateReelScript, type ReelScript, type ReelSource } from "../api/_lib/reel/reel-script.js";
 import { breakPenalty, splitCaptionCues, wrapCaptionLines } from "../api/_lib/reel/reel-captions.js";
-import { loudnessQa, parseLoudnormJson } from "../api/_lib/reel/reel-probe.js";
+import { loudnessQa, parseLoudnormJson, reelLoudnessRepairGain } from "../api/_lib/reel/reel-probe.js";
 import { classifyRenderError, enqueueReelJob, RENDER_FUNCTION_MAX_DURATION_SECONDS, RENDER_LEASE_SECONDS, renderRetryBackoffSeconds } from "../api/_lib/reel/render-jobs.js";
 import { dispatchContinuation, MAX_CONTINUATION_HOPS, parseContinuationQuery, planContinuation } from "../api/_lib/reel/render-continuation.js";
 import { EventEmitter } from "node:events";
@@ -15,6 +15,8 @@ import { synthesizeSaraNarration } from "../api/_lib/reel/sara-tts.js";
 import { synthesizeRealtimeNarration } from "../api/_lib/reel/openai-realtime-voice.js";
 
 const scriptExcerpt = "Guarda il dettaglio. È qui che cambia tutto.";
+assert.equal(reelLoudnessRepairGain({ integratedLufs: -16.51, truePeakDb: -4.43 }), 2.51);
+assert.equal(reelLoudnessRepairGain({ integratedLufs: -16.51, truePeakDb: -2 }), null);
 async function realtimeFixture(transcript: string) {
   const socket = Object.assign(new EventEmitter(), { send(payload: string) {
     const event = JSON.parse(payload);

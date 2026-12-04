@@ -209,6 +209,19 @@ export async function requeueExpiredDesignRender(sql: Sql, profileId: string, jo
       and attempt_count < max_attempts`;
 }
 
+export async function requeueReelAudioLevel(sql: Sql, profileId: string, jobId: string) {
+  const [job] = await sql`
+    update public.render_jobs
+    set state='QUEUED', claim_token=null, lease_expires_at=null, next_attempt_at=clock_timestamp(), completed_at=null,
+        artifacts=artifacts || '{"audioLevelRecovery":true}'::jsonb,
+        last_error_code=null, last_error_message=null, updated_at=clock_timestamp()
+    where id=${jobId}::uuid and profile_id=${profileId}::uuid and state='FAILED' and step='QA'
+      and last_error_code='REEL_TECHNICAL_QA_FAILED' and last_error_message='REEL_LOUDNESS_OUT_OF_RANGE'
+      and artifacts ? 'video' and not (artifacts ? 'audioLevelRecovery') and attempt_count < max_attempts
+    returning id::text` as unknown as Array<{ id: string }>;
+  return job;
+}
+
 export async function requeueInterruptedReelClips(sql: Sql, profileId: string, jobId: string) {
   const rows = await sql`
     update public.render_jobs job
@@ -326,6 +339,8 @@ export async function listRenderJobs(sql: Sql, profileId: string) {
   return await sql`
     select job.id::text, job.state, job.step, job.steps_completed, job.steps_total, job.attempt_count, job.max_attempts,
            job.last_error_code, job.last_error_message, job.cost_usd::float8 as cost_usd, job.created_at, job.updated_at, job.completed_at,
+           (job.state='FAILED' and job.step='QA' and job.last_error_code='REEL_TECHNICAL_QA_FAILED' and job.last_error_message='REEL_LOUDNESS_OUT_OF_RANGE'
+             and job.artifacts ? 'video' and not (job.artifacts ? 'audioLevelRecovery') and job.attempt_count < job.max_attempts) as audio_level_repair_available,
            job.source_variant_id::text, job.output_variant_id::text, coalesce((job.input->>'dryRun')::boolean,false) as dry_run, job.kind, (job.input ? 'cinematic') as cinematic, job.input->>'designMode' as design_mode,
            (job.input->>'voiceTrial'='true') as voice_trial, job.input->>'designNarrator' as design_narrator,
            (job.state='FAILED' and job.step='VOICE' and job.input->>'voiceTrial'='true'
