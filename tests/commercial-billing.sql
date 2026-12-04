@@ -23,6 +23,11 @@ BEGIN
     SELECT 1 FROM public.profile_entitlement_package_assignments
     WHERE profile_id = v_id AND package_key = 'billing_essenziale' AND revoked_at IS NULL
   ) THEN RAISE EXCEPTION 'ENTITLEMENTS_MISSING'; END IF;
+  IF (SELECT count(*) FROM public.profile_entitlements
+      WHERE profile_id = v_id AND enabled AND (capability_key, limit_value) IN (
+        ('ai.content.post', 8), ('ai.content.carousel', 2), ('ai.content.story', 4),
+        ('ai.image.generate', 22), ('video.reel.budget.script', 2), ('video.reel.clip.generate', 12)
+      )) <> 6 THEN RAISE EXCEPTION 'FORMAT_QUOTAS_MUST_MATCH_PACKAGE'; END IF;
   IF v_id <> (SELECT id FROM public.provision_commercial_profile(v_account_id, v_first_operation, repeat('a',64), 'QA', 'qa-commercial', NULL, NULL, 'BUSINESS'))
     THEN RAISE EXCEPTION 'PROVISION_RETRY_NOT_IDEMPOTENT'; END IF;
 
@@ -39,6 +44,9 @@ BEGIN
     SELECT 1 FROM public.profile_entitlement_package_assignments
     WHERE profile_id = v_id AND package_key = 'billing_suspended' AND revoked_at IS NULL
   ) THEN RAISE EXCEPTION 'PAST_DUE_SHOULD_SUSPEND_AND_STALE_EVENT_MUST_NOT_RESTORE'; END IF;
+  IF EXISTS (SELECT 1 FROM public.profile_entitlements WHERE profile_id = v_id AND enabled
+             AND capability_key IN ('ai.content.post', 'video.reel.budget.script', 'video.reel.clip.generate'))
+    THEN RAISE EXCEPTION 'SUSPENDED_FORMAT_QUOTAS_MUST_BE_DISABLED'; END IF;
 
   PERFORM public.sync_commercial_subscription('cus_qa', 'sub_qa', 'price_qa', 'essenziale', 'active', now() + interval '30 days', 'charge.dispute.created', clock_timestamp());
   PERFORM public.sync_commercial_subscription('cus_qa', 'sub_qa', 'price_qa', 'essenziale', 'active', now() + interval '30 days', NULL, clock_timestamp());

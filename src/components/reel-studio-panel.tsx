@@ -28,7 +28,13 @@ type RenderJobView = {
   cinematic?: boolean;
 };
 type SourceVariant = { id: string; provider: string; format: string; hook: string | null; created_at: string };
-type Engine = { ready: boolean; missing: string[]; unavailable?: boolean; dryRunAvailable?: boolean; cinematicQuotes?: Record<string, number> };
+const CINEMATIC_STATUS = {
+  PROVIDER: "Il servizio che crea le clip video va configurato.",
+  PLAN: "Il piano di questa attività deve abilitare i Reel cinematografici.",
+  MONTHLY_LIMIT: "Hai raggiunto la quota mensile di Reel o clip AI.",
+  QUOTE: "Il preventivo delle clip supera il limite configurato per Reel.",
+};
+type Engine = { ready: boolean; missing: string[]; unavailable?: boolean; dryRunAvailable?: boolean; cinematicQuotes?: Record<string, number>; cinematicUnavailable?: keyof typeof CINEMATIC_STATUS | null };
 type ReelMode = "LOCAL" | "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
 
 /** Duration presets for a single Reel; "" keeps the profile default (30–60 s if not set). */
@@ -290,7 +296,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       <span>{engine.unavailable ? "Stato della generazione AI non disponibile. Puoi ancora scaricare il brief per il PC." :
         `Generazione AI da configurare${engine.missing.length ? `: ${engine.missing.map((key) => MISSING_LABEL[key] ?? key).join(", ")}` : ""}. Il brief per il PC è disponibile.`}</span>
     </div>}
-    {engine?.ready && !defaultCinematicDuration && <p className="field-help reel-feedback" role="status">La generazione cinematografica è indisponibile per questa attività. Puoi usare il montaggio sul PC.</p>}
+    {engine?.ready && !defaultCinematicDuration && <p className="field-help reel-feedback" role="status">{engine.cinematicUnavailable ? CINEMATIC_STATUS[engine.cinematicUnavailable] : "La generazione cinematografica è indisponibile per questa attività."} Puoi usare il montaggio sul PC.</p>}
 
     <div className="reel-create-row">
       <label>Contenuto di partenza

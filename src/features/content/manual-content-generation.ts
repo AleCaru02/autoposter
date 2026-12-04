@@ -100,6 +100,7 @@ export function manualGenerationFingerprint(input: ManualGenerationRequest) {
 export function friendlyGenerationError(code: string) {
   if (code === "CAPABILITY_DISABLED") return "La generazione di contenuti non è disponibile per questa attività.";
   if (["CAPABILITY_LIMIT_REACHED", "AI_BUDGET_EXCEEDED", "OPENAI_TEXT_BUDGET_REACHED", "PROVIDER_COST_BUDGET_REACHED"].includes(code)) return "Hai raggiunto il limite di generazione disponibile. Riprova al prossimo rinnovo.";
+  if (code === "CONTENT_FORMAT_MONTHLY_LIMIT") return "Hai raggiunto la quota mensile per uno dei formati scelti. Puoi provare un altro formato o ridurre i canali selezionati.";
   if (code === "DUPLICATE_CONTENT") return "Esiste già un contenuto molto simile. Prova un tema o un punto di vista diverso.";
   if (code === "EDITORIAL_QUALITY_BLOCKED") return "Il testo non ha superato la revisione editoriale. Prova ad aggiungere al brief un esempio concreto o la decisione che il post deve spiegare.";
   if (code === "GENERATION_IN_PROGRESS") return "Questa richiesta è già in elaborazione.";

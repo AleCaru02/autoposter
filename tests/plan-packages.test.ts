@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CAPABILITY_REGISTRY, capabilityCanBeCommerciallyAssigned } from "../api/_lib/capabilities.js";
 import { COMMERCIAL_GUARDED_V1, PERSONAL_OPERATOR_V1, validateEntitlementPackage } from "../api/_lib/plan-packages.js";
+import { plans } from "../src/features/billing/plans.js";
 
 const packageDefinition = validateEntitlementPackage(COMMERCIAL_GUARDED_V1);
 const assignable = Object.keys(CAPABILITY_REGISTRY).filter((key) => capabilityCanBeCommerciallyAssigned(key as keyof typeof CAPABILITY_REGISTRY));
@@ -40,7 +41,12 @@ const contentQaMigration = readFileSync(new URL("../db/migrations/20260930_conte
 const reelMigration = readFileSync(new URL("../db/migrations/20261114_reel_render_jobs.sql", import.meta.url), "utf8");
 const avatarMigration = readFileSync(new URL("../db/migrations/20261117_identity_avatar.sql", import.meta.url), "utf8");
 const budgetReelMigration = readFileSync(new URL("../db/migrations/20261202_zz_reel_budget_video.sql", import.meta.url), "utf8");
-const packageMigrationChain = `${migration}\n${higgsfieldMigration}\n${contentQaMigration}\n${reelMigration}\n${avatarMigration}\n${budgetReelMigration}`;
+const formatQuotaMigration = readFileSync(new URL("../db/migrations/20261204_commercial_format_quotas.sql", import.meta.url), "utf8");
+const packageMigrationChain = `${migration}\n${higgsfieldMigration}\n${contentQaMigration}\n${reelMigration}\n${avatarMigration}\n${budgetReelMigration}\n${formatQuotaMigration}`;
+for (const plan of plans) {
+  assert.ok(formatQuotaMigration.includes(`('billing_${plan.key}', ${plan.profiles}, ${plan.posts}, ${plan.carousels}, ${plan.stories}, ${plan.reels}, ${plan.images},`), `${plan.name} quotes must match the database`);
+  assert.equal(plan.images, plan.posts + plan.carousels * 5 + plan.stories);
+}
 assert.match(budgetReelMigration, /'personal_operator', 1, 'video\.reel\.budget\.script', true, 'COUNT_PER_MONTH', 30/);
 assert.match(budgetReelMigration, /'personal_operator', 1, 'video\.reel\.clip\.generate', true, 'COUNT_PER_MONTH', 180/);
 assert.match(migration, /CREATE TABLE IF NOT EXISTS public\.entitlement_packages/i);

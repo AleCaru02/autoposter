@@ -53,12 +53,6 @@ const commonQuestions = [
   { title: "Come si gestisce il rinnovo?", body: "I piani prevedono un canone mensile. Quando gli abbonamenti saranno aperti, potrai gestire metodo di pagamento e cancellazione dal portale Stripe." },
 ] as const;
 
-const planExamples = {
-  essenziale: "Per un professionista o un’attività che vuole seguire i propri canali da un solo calendario.",
-  crescita: "Per chi segue più attività e vuole tenere separati tono, contenuti e approvazioni.",
-  studio: "Per uno studio o un’agenzia che gestisce più clienti, ciascuno con il suo brand e calendario.",
-} as const;
-
 function useCatalog() {
   const [catalog, setCatalog] = useState(emptyCatalog);
   useEffect(() => {
@@ -143,19 +137,22 @@ export function CommercialPage() {
     </section>
     <section className="commercial-pricing commercial-frame" id="piani">
       <h2>Tre piani mensili.</h2>
-      <p>Scegli quante attività vuoi gestire. Per ciascuna hai brand, piano editoriale, revisione e calendario. Le generazioni indicate sono mensili per attività.</p>
+      <p>Le quote mensili qui sotto sono per attività. Ogni attività ha il proprio brand, piano editoriale, revisione e calendario. Ogni variante per un canale conta come un contenuto.</p>
       {catalog.mode === "test" && <p className="commercial-preview-note">Ambiente di prova Stripe. I checkout non addebitano denaro.</p>}
-      {!hasPrices && <p className="commercial-preview-note">Gli abbonamenti sono in preparazione. Puoi già chiedere un preventivo.</p>}
+      {!hasPrices && <p className="commercial-preview-note">Prezzi di lancio proposti, IVA esclusa. Puoi chiedere un preventivo mentre prepariamo gli abbonamenti.</p>}
       <div className="commercial-plans">
         {plans.map((plan) => {
           const price = catalog.prices[plan.key];
           return <article className={plan.key === "crescita" ? "commercial-plan commercial-plan-featured" : "commercial-plan"} key={plan.key}>
-            <h3>{plan.name}</h3><p>{planExamples[plan.key]}</p>
-            <div className="commercial-price">{price ? <><strong>{monthlyPrice(price)}</strong><span>al mese</span></> : <strong className="commercial-price-pending">Prezzo in definizione</strong>}</div>
+            <h3>{plan.name}</h3><p>{plan.description}</p>
+            <div className="commercial-price"><strong>{monthlyPrice(price ?? plan.priceCents)}</strong><span>al mese</span></div>
             <ul>
               <li><Check size={16} aria-hidden="true" />{plan.profiles === 1 ? "1 attività" : `Fino a ${plan.profiles} attività`}</li>
-              <li><Check size={16} aria-hidden="true" />{plan.texts} generazioni di testo</li>
-              <li><Check size={16} aria-hidden="true" />{plan.images} generazioni di immagini</li>
+              <li><Check size={16} aria-hidden="true" />{plan.posts} post singoli</li>
+              <li><Check size={16} aria-hidden="true" />{plan.carousels} caroselli</li>
+              <li><Check size={16} aria-hidden="true" />{plan.stories} storie</li>
+              <li><Check size={16} aria-hidden="true" />{plan.reels} Reel da 30 secondi</li>
+              <li><Check size={16} aria-hidden="true" />{plan.images} immagini, incluse le slide</li>
             </ul>
             {price && <Link className="commercial-button" to={`/abbonamento?piano=${plan.key}`} onClick={() => selectPurchase(plan.key)}>Scegli {plan.name} <ArrowRight size={16} aria-hidden="true" /></Link>}
           </article>;

@@ -290,14 +290,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const cinematic = cinematicConfig(process.env);
       const provider = cinematic && "provider" in cinematic ? cinematic.provider : undefined;
       const entitlement = new EntitlementUsageService(process.env.DATABASE_URL);
-      const entitled = cinematic && (await entitlement.canUseCapability(profileId, cinematicCapability(provider), provider ? cinematicShotCount(WAVESPEED_VOICE_POLICY, provider) : 1)).allowed;
-      const hasJobs = provider !== "WAVESPEED" || (await entitlement.canUseCapability(profileId, "video.reel.budget.script")).allowed;
+      const clips = cinematic ? await entitlement.canUseCapability(profileId, cinematicCapability(provider), provider ? cinematicShotCount(WAVESPEED_VOICE_POLICY, provider) : 1) : null;
+      const scripts = provider === "WAVESPEED" ? await entitlement.canUseCapability(profileId, "video.reel.budget.script") : null;
       const durations = provider === "WAVESPEED" ? [[WAVESPEED_VOICE_POLICY.minSeconds, WAVESPEED_VOICE_POLICY.maxSeconds]] : [[30, 40], [40, 50], [30, 60]];
-      const cinematicQuotes = cinematic && entitled && hasJobs ? Object.fromEntries(durations.flatMap(([minSeconds, maxSeconds]) => {
+      const cinematicQuotes = cinematic && clips?.allowed && (!scripts || scripts.allowed) ? Object.fromEntries(durations.flatMap(([minSeconds, maxSeconds]) => {
         const cap = cinematicMaxUsd({ minSeconds, maxSeconds, source: "CONTENT" }, cinematic.rateUsd, provider);
         return cap <= cinematic.maxUsd + 1e-9 ? [[`${minSeconds}-${maxSeconds}`, cap]] : [];
       })) : {};
-      return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed(), cinematicQuotes, cinematicProvider: provider }, jobs });
+      const cinematicUnavailable = !cinematic ? "PROVIDER" : clips?.reason === "ENTITLEMENT_DISABLED" || scripts?.reason === "ENTITLEMENT_DISABLED" ? "PLAN"
+        : !clips?.allowed || (scripts && !scripts.allowed) ? "MONTHLY_LIMIT" : Object.keys(cinematicQuotes).length ? null : "QUOTE";
+      return res.status(200).json({ engine: { ...readiness, dryRunAvailable: dryRunAllowed(), cinematicQuotes, cinematicProvider: provider, cinematicUnavailable }, jobs });
     }
 
     if (path === "enqueue") {
