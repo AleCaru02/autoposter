@@ -11,7 +11,7 @@ export type CinematicQuote = { rateUsd: number; capUsd: number; provider?: "WAVE
 export function cinematicConfig(env: Record<string, string | undefined>, provider?: "KLING" | "WAVESPEED") {
   if (provider === "WAVESPEED" || (!provider && env.REEL_CINEMATIC_PROVIDER === "WAVESPEED")) {
     if (!env.WAVESPEED_API_KEY?.trim()) return null;
-    return { rateUsd: 0.02, maxUsd: wavespeedVisualCapUsd() + EDITORIAL_RESERVE_USD, hosts: ["cdn.wavespeed.ai", "static.wavespeed.ai"], provider: "WAVESPEED" as const };
+    return { rateUsd: 0.02, maxUsd: wavespeedVisualCapUsd() + EDITORIAL_RESERVE_USD, hosts: ["cdn.wavespeed.ai", "static.wavespeed.ai", "d2h7xmz5gqybh9.cloudfront.net"], provider: "WAVESPEED" as const };
   }
   const rateUsd = Number(env.REEL_KLING_1080P_MAX_USD_PER_SECOND);
   const maxUsd = Number(env.REEL_CINEMATIC_MAX_COST_USD);
