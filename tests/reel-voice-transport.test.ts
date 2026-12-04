@@ -44,6 +44,7 @@ async function realtimeFixture(transcript: string) {
       const request = JSON.parse(payload);
       assert.equal(request.response.input[0].content[0].text, script);
       assert.deepEqual(request.response.output_modalities, ["audio"]);
+      assert.match(request.response.instructions, /in circa 28 secondi/);
       queueMicrotask(() => {
         socket.emit("message", JSON.stringify({ type: "response.output_audio.delta", delta: Buffer.alloc(48_000).toString("base64") }));
         socket.emit("message", JSON.stringify({ type: "response.done", response: {
@@ -53,7 +54,7 @@ async function realtimeFixture(transcript: string) {
       });
     },
   });
-  const result = synthesizeRealtimeNarration({ apiKey: "test-key", text: script, connect: (url) => {
+  const result = synthesizeRealtimeNarration({ apiKey: "test-key", text: script, targetSeconds: 28, connect: (url) => {
     assert.equal(new URL(url).searchParams.get("model"), REALTIME_NARRATION_MODEL);
     return socket;
   } });

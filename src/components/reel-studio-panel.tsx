@@ -26,6 +26,7 @@ type RenderJobView = {
   dry_run?: boolean;
   kind?: "REEL_FACELESS" | "REEL_AVATAR";
   cinematic?: boolean;
+  voice_timing_retry_exhausted?: boolean;
 };
 type SourceVariant = { id: string; provider: string; format: string; hook: string | null; created_at: string };
 const CINEMATIC_STATUS = {
@@ -377,8 +378,9 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
         <footer>
           <small>{new Date(job.created_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}{job.duration_seconds ? ` · ${job.duration_seconds.toFixed(1)} s` : ""} · {job.cinematic ? "costo stimato" : "costo"} {job.cost_usd.toFixed(2)} $</small>
           {job.state === "READY_FOR_REVIEW" && <NavLink className="secondary-button" to="/app/approvazioni">Rivedi e approva</NavLink>}
-          {job.state === "FAILED" && job.cinematic && /^REEL_SARA_HTTP_(401|403|404)$/.test(job.last_error_code ?? "") &&
-            <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverVoice(job.id)}>Riprendi con voce alternativa</button>}
+          {job.state === "FAILED" && job.cinematic && (/^REEL_SARA_HTTP_(401|403|404)$/.test(job.last_error_code ?? "") ||
+            (job.last_error_code === "REEL_VOICE_TOO_LONG" && !job.voice_timing_retry_exhausted)) &&
+            <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverVoice(job.id)}>{job.last_error_code === "REEL_VOICE_TOO_LONG" ? "Riprova con voce più breve" : "Riprendi con voce alternativa"}</button>}
         </footer>
       </article>)}
     </div>

@@ -146,11 +146,13 @@ export async function requeueDeniedReelVoice(sql: Sql, profileId: string, jobId:
   const rows = await sql`
     update public.render_jobs
     set state='QUEUED', next_attempt_at=clock_timestamp(), claim_token=null, lease_expires_at=null,
-        artifacts=artifacts || '{"voiceRecovery":true}'::jsonb, updated_at=clock_timestamp(),
+        artifacts=case when last_error_code='REEL_VOICE_TOO_LONG' then (artifacts - 'voice') || '{"voiceTimingRetry":true}'::jsonb
+          else artifacts || '{"voiceRecovery":true}'::jsonb end, updated_at=clock_timestamp(),
         last_error_code=null, last_error_message=null
     where id=${jobId}::uuid and profile_id=${profileId}::uuid and state='FAILED' and step='VOICE' and kind='REEL_FACELESS'
-      and last_error_code in ('REEL_SARA_HTTP_401','REEL_SARA_HTTP_403','REEL_SARA_HTTP_404') and input ? 'cinematic'
-      and artifacts ? 'script' and not (artifacts ? 'voiceRecovery') and attempt_count < max_attempts
+      and ((last_error_code in ('REEL_SARA_HTTP_401','REEL_SARA_HTTP_403','REEL_SARA_HTTP_404') and not (artifacts ? 'voiceRecovery'))
+        or (last_error_code='REEL_VOICE_TOO_LONG' and not (artifacts ? 'voiceTimingRetry')))
+      and input ? 'cinematic' and artifacts ? 'script' and attempt_count < max_attempts
     returning id::text` as unknown as Array<{ id: string }>;
   return rows[0];
 }
@@ -237,6 +239,7 @@ export async function listRenderJobs(sql: Sql, profileId: string) {
     select job.id::text, job.state, job.step, job.steps_completed, job.steps_total, job.attempt_count, job.max_attempts,
            job.last_error_code, job.last_error_message, job.cost_usd::float8 as cost_usd, job.created_at, job.updated_at, job.completed_at,
            job.source_variant_id::text, job.output_variant_id::text, coalesce((job.input->>'dryRun')::boolean,false) as dry_run, job.kind, (job.input ? 'cinematic') as cinematic,
+           (job.artifacts ? 'voiceTimingRetry' or job.attempt_count >= job.max_attempts) as voice_timing_retry_exhausted,
            asset.storage_url as video_url, cover.storage_url as cover_url,
            job.artifacts->'script'->>'title' as title, job.artifacts->'script'->>'hook' as hook,
            (job.artifacts->'video'->'probe'->>'durationSeconds')::float8 as duration_seconds,
