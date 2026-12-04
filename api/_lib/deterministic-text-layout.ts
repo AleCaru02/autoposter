@@ -4,7 +4,7 @@ export type TextRole = "BRAND" | "HEADLINE" | "SUBHEADLINE" | "BODY" | "CTA";
 export type TextBlockInput = { role: TextRole; text: string; weight: 400 | 700; preferredSize: number; minimumSize: number; maxLines: number; box: Box };
 export type Box = { x: number; y: number; width: number; height: number };
 export type LaidOutTextBlock = TextBlockInput & { fontSize: number; lineHeight: number; lines: string[]; measuredWidth: number; measuredHeight: number };
-export type TypographyPlacement = "TOP_GRADIENT" | "BOTTOM_GRADIENT" | "EDITORIAL_SPLIT";
+export type TypographyPlacement = "TOP_GRADIENT" | "BOTTOM_GRADIENT" | "EDITORIAL_SPLIT" | "EDITORIAL_PROOF";
 export type TypographyLayout = { canvas: { width: number; height: number }; placement: TypographyPlacement; blocks: LaidOutTextBlock[]; protectedMargins: number; visualZone: Box; textZone: Box };
 
 export class TypographyPreflightError extends Error {
@@ -77,7 +77,8 @@ export function createTypographyLayout(input: {
   subheadline?: string | null; placement?: TypographyPlacement;
 }) {
   const { width, height } = input.canvas;
-  const placement: TypographyPlacement = input.placement === "BOTTOM_GRADIENT" || input.placement === "EDITORIAL_SPLIT" ? input.placement : "TOP_GRADIENT";
+  const placement = input.placement === "BOTTOM_GRADIENT" || input.placement === "EDITORIAL_SPLIT" || input.placement === "EDITORIAL_PROOF"
+    ? input.placement : "TOP_GRADIENT";
   const margin = Math.round(Math.min(width, height) * 0.08);
   const textWidth = width - margin * 2;
   const bottom = placement === "BOTTOM_GRADIENT";
@@ -88,6 +89,42 @@ export function createTypographyLayout(input: {
     throw new TypographyPreflightError("TEXT_FIT_FAIL");
   if (bottom && input.subheadline?.trim())
     throw new TypographyPreflightError("TEXT_FIT_FAIL");
+
+  if (placement === "EDITORIAL_PROOF") {
+    const photoHeight = Math.round(height * 0.56);
+    const labelY = Math.max(margin, photoHeight + Math.round(height * 0.036));
+    const brandBox: Box = { x: margin, y: labelY, width: textWidth, height: Math.round(height * 0.042) };
+    const gap = Math.round(height * 0.018);
+    const headlineY = labelY + brandBox.height + gap;
+    const availableHeight = height - margin - headlineY;
+    const detail = input.subheadline?.trim();
+    const headlineBox: Box = {
+      x: margin, y: headlineY, width: textWidth,
+      height: detail ? Math.round(availableHeight * 0.57) : availableHeight,
+    };
+    const measuredHeadline = layoutBlock(input.fontBold, {role:"HEADLINE",text:normalized,weight:700,preferredSize:88,minimumSize:44,maxLines:3,box:headlineBox});
+    const headline = { ...measuredHeadline, box: { ...headlineBox, height: measuredHeadline.measuredHeight } };
+    const blocks = [
+      layoutBlock(input.fontBold, {role:"BRAND",text:input.brand,weight:700,preferredSize:34,minimumSize:22,maxLines:1,box:brandBox}),
+      headline,
+    ];
+    if (detail) {
+      const detailY = headlineY + headline.measuredHeight + gap;
+      const detailBox = {x:margin,y:detailY,width:textWidth,height:height-margin-detailY};
+      blocks.push(layoutBlock(input.fontRegular, {role:"SUBHEADLINE",text:detail,weight:400,preferredSize:44,minimumSize:27,maxLines:3,box:detailBox}));
+    }
+    const measuredBottom = Math.max(...blocks.map((block) => block.box.y + block.measuredHeight));
+    const shift = Math.max(0, Math.min(height - margin - measuredBottom, Math.round(height * 0.72) - photoHeight));
+    const placed = blocks.map((block) => ({
+      ...block, box: { ...block.box, y: block.box.y + shift, height: block.measuredHeight },
+    }));
+    assertTypographySafety(placed, {width,height}, margin);
+    return {
+      canvas: {width,height}, placement, blocks: placed, protectedMargins: margin,
+      visualZone: {x:0,y:0,width,height:photoHeight+shift},
+      textZone: {x:margin,y:labelY+shift,width:textWidth,height:measuredBottom-labelY},
+    } satisfies TypographyLayout;
+  }
 
   // A third, distinct magazine layout: meaningful photographic subject on
   // the right, deliberate editorial hierarchy on the left. Neither a generic

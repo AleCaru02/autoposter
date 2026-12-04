@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { chromium, webkit, devices } from "playwright";
 import { spawn } from "node:child_process";
 
@@ -546,6 +546,174 @@ async function verifyAuthenticatedViewport(browser, viewport, label) {
   }
 }
 
+async function verifyCustomerCreationJourney(browser) {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const context = await browser.newContext({ ...contextOptions(viewport), reducedMotion: "reduce" });
+    const page = await context.newPage();
+    const blockedWrites = await installFixtureRoutes(page);
+    const topic = "Come evitare il riflesso sullo schermo alle quattro";
+    const hook = "Abbiamo spostato la scrivania dopo una prova";
+    const caption = "Alle quattro abbiamo osservato il riflesso dalla sedia. Ruotando la scrivania la luce è entrata di lato.";
+    const editedCaption = caption + " Prova dalla stessa sedia prima di scegliere una posizione.";
+    const generation = {
+      content: { editorialTopic: topic, editorialAngle: hook, strategySummary: "Mostrare una scelta di progetto", variants: [
+        { provider: "FACEBOOK", format: "POST", eligible: true, hook, caption, cta: null, hashtags: [],
+          visualBrief: "Mostra il riflesso dell’arco sullo schermo visto dalla sedia.", altText: "La finestra riflessa nello schermo", factualBasis: [] },
+      ] },
+      editorialContext: { profileType: "BUSINESS", pillar: null, sourceProfileId: null, sourceProfileIds: [], sourceRefs: [], audience: {}, factProvenance: [], externalSources: [] },
+    };
+    let savedItem;
+    let savedVariant;
+    let visualRejected = false;
+    let cloudReady = false;
+    let firstRequestId;
+    let enqueues = 0;
+    const jobId = "22222222-2222-4222-8222-222222222222";
+    await page.route("**/*", async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const method = request.method();
+      if (url.hostname === dataApiHost && (url.pathname.endsWith("/content_items") || url.pathname.endsWith("/content_variants"))) {
+        const isItem = url.pathname.endsWith("/content_items");
+        if (method === "POST") {
+          if (isItem) {
+            savedItem = request.postDataJSON();
+            assert.equal(savedItem.topic, topic);
+            return route.fulfill({ json: savedItem, headers: cors(base) });
+          }
+          const [submittedVariant] = request.postDataJSON();
+          savedVariant = { ...submittedVariant, created_at: submittedVariant.updated_at,
+            qa_status: "PENDING", visual_generation_status: "PENDING", image_asset_id: null };
+          assert.equal(savedVariant.caption, editedCaption);
+          return route.fulfill({ json: [savedVariant], headers: cors(base) });
+        }
+        if (method === "PATCH" && savedVariant && url.searchParams.get("id") === `eq.${savedVariant.id}`) {
+          savedVariant = { ...savedVariant, ...request.postDataJSON() };
+          return route.fulfill({ status: 204, headers: cors(base) });
+        }
+        const saved = isItem ? savedItem : savedVariant;
+        if (method === "GET" && saved) return route.fulfill({ json: [saved], headers: cors(base) });
+      }
+      if (url.origin === base && url.pathname === "/api/generate-text" && method === "POST") {
+        const body = request.postDataJSON();
+        assert.equal(body.topic, topic);
+        assert.deepEqual(body.providers, ["FACEBOOK"]);
+        assert.deepEqual(body.formats, ["POST"]);
+        return route.fulfill({ json: generation });
+      }
+      if (url.origin === base && url.pathname === "/api/generate-text/status" && method === "POST") {
+        return route.fulfill({ json: { state: "COMPLETED", result: generation } });
+      }
+      if (url.origin === base && url.pathname === "/api/content-review" && method === "POST") {
+        const body = request.postDataJSON();
+        assert.equal(body.variantId, savedVariant?.id);
+        assert.equal(body.caption, editedCaption);
+        return route.fulfill({ json: { variantId: savedVariant.id, approvalStatus: "PENDING", workflowStatus: "DRAFT",
+          contentStatus: "IN_REVIEW", updatedAt: savedVariant.updated_at } });
+      }
+      if (url.origin === base && url.pathname === "/api/generate-image" && method === "POST") {
+        assert.equal(request.postDataJSON().contentVariantId, savedVariant?.id);
+        visualRejected = true;
+        return route.fulfill({ status: 422, json: { error: "CREATIVE_CONCEPT_REJECTED" } });
+      }
+      if (url.origin === base && url.pathname === "/api/render/status" && method === "GET") {
+        return route.fulfill({ json: {
+          engine: cloudReady ? { ready: true, missing: [], cinematicQuotes: { "30-30": 0.62 }, cinematicProvider: "WAVESPEED" }
+            : { ready: false, missing: ["REEL_ENGINE_ENABLED", "BLOB_READ_WRITE_TOKEN"] },
+          jobs: enqueues ? [{ id: jobId, state: "READY_FOR_REVIEW", step: "DONE", steps_completed: 5, steps_total: 5,
+            last_error_code: null, cost_usd: 0.32, created_at: new Date().toISOString(), title: "Luce di lato",
+            hook, video_url: null, cover_url: null, duration_seconds: 30, cinematic: true }] : [],
+        } });
+      }
+      if (url.origin === base && url.pathname === "/api/render/local-brief" && method === "GET") {
+        assert.equal(url.searchParams.get("sourceVariantId"), savedVariant?.id);
+        return route.fulfill({ json: { version: 1, duration: { minSeconds: 30, maxSeconds: 60 }, source: { caption: editedCaption } } });
+      }
+      if (url.origin === base && url.pathname === "/api/render/enqueue" && method === "POST") {
+        const body = request.postDataJSON();
+        assert.equal(body.sourceVariantId, savedVariant?.id);
+        assert.deepEqual(body.duration, { minSeconds: 30, maxSeconds: 30 });
+        assert.equal(body.approvedMaxCostUsd, 0.62);
+        assert.equal(body.cinematic, true);
+        enqueues += 1;
+        if (enqueues === 1) {
+          firstRequestId = body.requestId;
+          return route.fulfill({ status: 503, json: { error: "RENDER_ROUTE_FAILED" } });
+        }
+        assert.equal(body.requestId, firstRequestId, "retry after reload must recover the same Reel request");
+        return route.fulfill({ status: 202, json: { jobId, created: false, state: "READY_FOR_REVIEW" } });
+      }
+      return route.fallback();
+    });
+    try {
+      await open(page, "/app/contenuti", "Il tuo piano editoriale");
+      const create = page.getByRole("button", { name: "Crea contenuto", exact: true });
+      assert.ok((await create.boundingBox())?.y < viewport.height, "the creation action is in the first viewport");
+      await create.click();
+      const composer = page.locator(".editorial-manual-composer");
+      const input = composer.getByRole("textbox", { name: "Di cosa vuoi parlare?" });
+      assert.equal(await input.evaluate((node) => node === document.activeElement), true);
+      await input.fill(topic);
+      for (const choice of await composer.getByRole("checkbox").all()) {
+        if (await choice.isChecked()) await choice.uncheck();
+      }
+      await composer.getByRole("checkbox", { name: "Facebook", exact: true }).check();
+      await composer.getByRole("button", { name: "Genera contenuto", exact: true }).click();
+      await composer.getByRole("textbox", { name: "Testo", exact: true }).fill(editedCaption);
+      await composer.getByRole("button", { name: "Salva per la revisione" }).click();
+      await composer.getByRole("link", { name: "Aggiungi immagine e approva" }).click();
+      await page.getByRole("heading", { name: "Revisione contenuti" }).waitFor();
+      await page.getByRole("button", { name: "Genera immagine", exact: true }).click();
+      await page.getByText("Il concept visivo è troppo generico.", { exact: false }).waitFor();
+      assert.equal(visualRejected, true);
+      await assertNoDocumentOverflow(page, "revisione nuova " + viewport.width);
+      await open(page, "/app/contenuti", "Il tuo piano editoriale");
+      const studio = page.locator("#reel-studio");
+      await page.getByRole("link", { name: "Crea Reel", exact: true }).click();
+      await studio.getByLabel("Contenuto di partenza").selectOption(savedVariant.id);
+      await studio.getByText("Per caricare un MP4, l’archivio video va configurato.", { exact: false }).waitFor();
+      assert.equal(await studio.getByLabel("File MP4 del Reel").isDisabled(), true);
+      const [brief] = await Promise.all([
+        page.waitForEvent("download", { timeout: 10_000 }),
+        studio.getByRole("button", { name: "Scarica brief per il PC" }).press("Enter"),
+      ]);
+      assert.equal(brief.suggestedFilename(), "autoposter-reel.json");
+      assert.equal(JSON.parse(readFileSync(await brief.path(), "utf8")).source.caption, editedCaption);
+      assert.equal(enqueues, 0, "exporting a local brief must not enqueue AI generation");
+      cloudReady = true;
+      await page.reload();
+      const startReel = async () => {
+        await studio.locator('option[value="CINEMATIC"]:enabled').waitFor({ state: "attached", timeout: 10_000 });
+        await studio.getByLabel("Come vuoi creare il video?").selectOption("CINEMATIC");
+        await studio.getByLabel("Contenuto di partenza").selectOption(savedVariant.id);
+        const generate = studio.getByRole("button", { name: /Genera Reel/ });
+        const [response] = await Promise.all([
+          page.waitForResponse((response) => response.url() === `${base}/api/render/enqueue`, { timeout: 10_000 }),
+          generate.press("Enter"),
+        ]).catch(async (error) => {
+          throw new Error(`Reel ${engineName} ${viewport.width}: ${enqueues} richieste, ${await studio.innerText()}`, { cause: error });
+        });
+        return response.status();
+      };
+      assert.equal(await startReel(), 503);
+      await studio.getByText("Conferma di avvio non ricevuta.", { exact: false }).waitFor();
+      await page.reload();
+      assert.equal(await startReel(), 202);
+      await studio.getByText("Richiesta già ricevuta.", { exact: false }).waitFor();
+      await page.getByRole("link", { name: "Rivedi e approva", exact: true }).waitFor();
+      await assertNoDocumentOverflow(page, "Reel Studio " + viewport.width);
+      assert.equal(enqueues, 2);
+      assert.deepEqual(blockedWrites, []);
+      if (process.env.UI_QA_SCREENSHOTS === "1") {
+        await page.locator("#reel-studio").screenshot({ path: `qa-artifacts/customer-reel-${viewport.width}.png`, animations: "disabled" });
+        await open(page, "/app/contenuti", "Il tuo piano editoriale");
+        await page.screenshot({path: `qa-artifacts/customer-create-${viewport.width}.png`, animations: "disabled" });
+      }
+      console.log("CUSTOMER_CREATION_JOURNEY_PASS", engineName, viewport.width);
+    } finally { await context.close(); }
+  }
+}
+
 async function verifySocialErrorState(browser) {
   const context = await browser.newContext(contextOptions({ width: 390, height: 844 }));
   const page = await context.newPage();
@@ -609,8 +777,107 @@ async function verifyCommercialPreview(browser) {
       await page.getByRole("link", { name: "Scegli Crescita" }).waitFor();
       assert.equal(await page.locator(".commercial-plan").count(), 3);
       await assertNoDocumentOverflow(page, "landing " + viewport.width);
+      await page.getByRole("heading", { name: "La tua settimana sui social.", level: 1 }).waitFor();
+      const week = page.getByRole("group", { name: "Contenuti della settimana" });
+      const wednesdayPost = week.getByRole("button", { name: /Una scelta di progetto/ });
+      await week.getByRole("button", { name: /Consulenza per interni/ }).click();
+      const weekPost = page.locator("#commercial-week-preview");
+      await weekPost.getByText("Contatta Studio Marea per fissare un primo incontro.", { exact: false }).waitFor();
+      await wednesdayPost.press("Enter");
+      assert.equal(await wednesdayPost.getAttribute("aria-pressed"), "true");
+      await weekPost.getByRole("heading", { name: "Alle 16:00 abbiamo cambiato la pianta." }).waitFor();
+      await weekPost.getByText("Una decisione sull’arredo si verifica dalla sedia.", { exact: false }).waitFor();
+      await weekPost.getByText("Mercoledì, 09:00", { exact: true }).waitFor();
+      await assertNoDocumentOverflow(page, "anteprima della settimana " + viewport.width);
+      await page.getByRole("link", { name: "Prova la demo", exact: true }).click();
+      const story = page.locator("#prova");
+      const carousel = story.locator("#commercial-story-carousel");
+      const comparisonSlide = story.getByRole("button", { name: "Una scrivania, due orientamenti" });
+      await comparisonSlide.press("Enter");
+      assert.equal(await comparisonSlide.getAttribute("aria-pressed"), "true");
+      await carousel.getByRole("heading", { name: "Una scrivania, due orientamenti" }).waitFor();
+      await carousel.scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => {
+        const photos = Array.from(document.querySelectorAll("#commercial-story-carousel img"));
+        return photos.length === 2 && photos.every((photo) => photo.complete && photo.naturalWidth > 0);
+      }, null, { timeout: 8000 });
+      await story.getByRole("button", { name: "La prova delle tre foto" }).click();
+      await carousel.getByText("Si riflette la finestra sullo schermo?", { exact: true }).waitFor();
+      await story.getByRole("button", { name: "Storie", exact: true }).click();
+      const pollAnswer = carousel.getByRole("button", { name: "Sì, mi capita" });
+      await pollAnswer.click();
+      assert.equal(await pollAnswer.getAttribute("aria-pressed"), "true");
+      await story.getByRole("button", { name: "La prova da fare oggi" }).click();
+      await carousel.getByRole("heading", { name: "Fai la prova oggi" }).waitFor();
+      await assertNoDocumentOverflow(page, "storie della campagna " + viewport.width);
+      await story.getByRole("button", { name: "Carosello", exact: true }).click();
+      await carousel.getByRole("heading", { name: "La stanza delle 16:00" }).waitFor();
+      for (const [format, frames] of [
+        ["Carosello", ["La stanza delle 16:00", "Il riflesso fuori pianta", "Una scrivania, due orientamenti", "La prova delle tre foto", "Prima di fissare la pianta"]],
+        ["Storie", ["Il sondaggio sul riflesso", "Il cambio di orientamento", "La prova da fare oggi"]],
+      ]) {
+        await story.getByRole("button", { name: format, exact: true }).click();
+        for (const frame of frames) {
+          await story.getByRole("button", { name: frame, exact: true }).click();
+          const fits = await carousel.evaluate((node) => {
+            const content = node.querySelector(".campaign-art-content");
+            return content && Math.abs(content.clientWidth - node.clientWidth) <= 1
+              && node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1;
+          });
+          assert.ok(fits, format + " / " + frame + " entra nella schermata a " + viewport.width);
+        }
+      }
+      await story.getByRole("button", { name: "Carosello", exact: true }).click();
+      const channels = story.getByRole("group", { name: "Canale del contenuto dimostrativo" });
+      await story.getByRole("heading", { name: "Alle quattro, lo schermo diventa uno specchio.", exact: true }).waitFor();
+      await story.getByText("tienilo accanto alla pianta quando scegli dove mettere la scrivania", { exact: false }).waitFor();
+      await channels.getByRole("button", { name: "LinkedIn" }).press("Enter");
+      await story.getByRole("heading", { name: "Alle 16:00 abbiamo cambiato la pianta." }).waitFor();
+      await story.getByText("Nome del cliente, indirizzo dell’immobile e budget del progetto.", { exact: true }).waitFor();
+      await story.getByRole("button", { name: "Modifica il post" }).click();
+      const draftText = "Test di una bozza per Studio Marea.";
+      await story.getByRole("textbox", { name: "Testo del post" }).fill(draftText);
+      await assertNoDocumentOverflow(page, "editor della demo " + viewport.width);
+      await story.getByRole("button", { name: "Approva in demo" }).click();
+      await story.getByRole("status").filter({ hasText: "Post approvato." }).waitFor();
+      await story.getByRole("button", { name: "Aggiungi al calendario di prova" }).click();
+      await story.getByRole("status").filter({ hasText: "Mercoledì, 09:00 · LinkedIn" }).waitFor();
+      await channels.getByRole("button", { name: "Facebook" }).click();
+      await story.getByRole("heading", { name: "A casa tua, a che ora sposti la sedia?" }).waitFor();
+      await channels.getByRole("button", { name: "LinkedIn" }).click();
+      await story.getByText(draftText, { exact: true }).waitFor();
+      await story.getByRole("button", { name: "In calendario nella demo" }).waitFor();
+      await story.getByRole("button", { name: "Ripristina" }).click();
+      await story.getByText(draftText, { exact: true }).waitFor({ state: "detached" });
+      await story.getByRole("button", { name: "Approva in demo" }).waitFor();
+      await page.getByRole("link", { name: "Il prodotto", exact: true }).click();
+      const preview = page.locator("#commercial-product-preview");
+      for (const [label, title, asset] of [
+        ["Revisione", "Rivedi il contenuto intero.", "revisione"],
+        ["Calendario", "Dai una data ai contenuti approvati.", "calendario"],
+        ["Piano editoriale", "Un brief diventa un piano.", "piano"],
+      ]) {
+        const button = page.getByRole("button", { name: label, exact: true });
+        await button.focus();
+        await page.keyboard.press("Enter");
+        assert.equal(await button.getAttribute("aria-pressed"), "true");
+        await preview.getByRole("heading", { name: title, exact: true }).waitFor();
+        const demoImage = preview.locator("img");
+        const imagePath = `/piano-social/${asset}.webp`;
+        assert.equal(await demoImage.getAttribute("src"), imagePath);
+        await demoImage.scrollIntoViewIfNeeded();
+        await page.waitForFunction((path) => {
+          const element = document.querySelector("#commercial-product-preview img");
+          return element?.complete && element.naturalWidth > 0 && element.currentSrc.endsWith(path);
+        }, imagePath, { timeout: 8000 });
+      }
+      const faq = page.locator(".commercial-faq summary").filter({ hasText: "Posso usarlo se non ho un sito?" });
+      await faq.click();
+      await page.getByText("Nel brief puoi descrivere cosa fai", { exact: false }).waitFor();
+      await faq.click();
       if (process.env.UI_QA_SCREENSHOTS === "1" && viewport.width !== 320) {
         mkdirSync("qa-artifacts", { recursive: true });
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
         await page.screenshot({ path: `qa-artifacts/piano-social-${viewport.width}.png`, fullPage: true, animations: "disabled" });
       }
       await page.getByRole("link", { name: "Scegli Crescita" }).click();
@@ -682,6 +949,8 @@ try {
     await verifyGoogleAccountLink(browser);
   } else if (process.env.UI_QA_COMMERCIAL_ONLY === "1") {
     await verifyCommercialPreview(browser);
+  } else if (process.env.UI_QA_CREATION_ONLY === "1") {
+    await verifyCustomerCreationJourney(browser);
   } else {
   for (const item of [
     { viewport: { width: 320, height: 720 }, label: "320x720" },

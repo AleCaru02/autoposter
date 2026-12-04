@@ -602,6 +602,8 @@ export async function runContentQa(input: {
       profileName:profile.name,
       industry:profile.industry,
       tone:brandContext.brand.tone,
+      audience:brandContext.brand.target,
+      editorialBrief:brandContext.brand.userContext,
       provider:variant.provider,
       format:variant.format,
       objective:item.objective,
@@ -746,7 +748,8 @@ export async function runContentQa(input: {
     const globalFactStatus=factStatus(factCheck);
     const platformStatus=editorialPlatformStatus(editorialQa.checks);
     const budgetStatus:ContentQaDimensionStatus="PASS";
-    const required:ContentQaDimensionStatus[]=[brandStatus,copyStatus,globalVisualStatus,globalFactStatus,platformStatus,duplicateStatus,budgetStatus,feedCoherenceStatus,profileTypeFitStatus,subjectStrategyStatus];
+    const editorialVerdictStatus:ContentQaDimensionStatus=editorialQa.verdict==="BLOCK"&&globalFactStatus!=="NEEDS_SOURCE"?"FAIL":"PASS";
+    const required:ContentQaDimensionStatus[]=[brandStatus,copyStatus,globalVisualStatus,globalFactStatus,platformStatus,duplicateStatus,budgetStatus,feedCoherenceStatus,profileTypeFitStatus,subjectStrategyStatus,editorialVerdictStatus];
     if (variant.format==="CAROUSEL") required.push(...slideResults.map((slide)=>slide.qualityStatus));
     const overallStatus=overallFrom(required);
 

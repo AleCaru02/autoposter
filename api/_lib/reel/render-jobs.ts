@@ -45,11 +45,28 @@ function toJob(row: JobRow): RenderJob {
   };
 }
 
-export async function enqueueReelJob(sql: Sql, input: { profileId: string; sourceVariantId: string; requestId: string; requestedBy: string | null; dryRun?: boolean; duration?: unknown; kind?: "REEL_FACELESS" | "REEL_AVATAR"; cinematic?: CinematicQuote }) {
-  const kind = input.kind ?? "REEL_FACELESS";
-  const keyPrefix = kind === "REEL_AVATAR" ? "avatar" : "reel";
-  const stepsTotal = kind === "REEL_AVATAR" ? 4 : 5;
+type ReelRequest = { profileId: string; sourceVariantId: string; requestId: string; dryRun?: boolean; kind?: "REEL_FACELESS" | "REEL_AVATAR" };
+
+function reelRequestKey(input: ReelRequest) {
   if (![input.profileId, input.sourceVariantId, input.requestId].every((value) => UUID.test(value))) throw new Error("REEL_ENQUEUE_INPUT_INVALID");
+  const prefix = input.kind === "REEL_AVATAR" ? "avatar" : "reel";
+  return `${prefix}${input.dryRun ? "-dry" : ""}:v1:${input.sourceVariantId}:${input.requestId}`;
+}
+
+export async function findRequestedReelJob(sql: Sql, input: ReelRequest) {
+  const rows = await sql`
+    select id::text, state, false as created from public.render_jobs
+    where profile_id=${input.profileId}::uuid and idempotency_key=${reelRequestKey(input)} limit 1
+  ` as unknown as Array<{ id: string; state: string; created: boolean }>;
+  return rows[0];
+}
+
+export async function enqueueReelJob(sql: Sql, input: ReelRequest & { requestedBy: string | null; duration?: unknown; cinematic?: CinematicQuote }) {
+  const confirmed = await findRequestedReelJob(sql, input);
+  if (confirmed) return confirmed;
+  const kind = input.kind ?? "REEL_FACELESS";
+  const stepsTotal = kind === "REEL_AVATAR" ? 4 : 5;
+  const dryRun = input.dryRun === true;
   const sources = await sql`
     select variant.id::text, profile.reel_min_seconds as min_seconds, profile.reel_max_seconds as max_seconds from public.content_variants variant
     join public.profiles profile on profile.id=variant.profile_id and profile.archived_at is null
@@ -60,11 +77,6 @@ export async function enqueueReelJob(sql: Sql, input: { profileId: string; sourc
   if (input.duration !== undefined && input.duration !== null && !normalizeDurationPolicy(input.duration, "CONTENT")) throw new Error("REEL_DURATION_INVALID");
   // Resolved once here (content > profile > default) and stored, so every resume uses the same limits.
   const duration = resolveDurationPolicy({ content: input.duration, profile: { minSeconds: sources[0].min_seconds, maxSeconds: sources[0].max_seconds } });
-  const active = await sql`
-    select count(*)::int as count from public.render_jobs
-    where profile_id=${input.profileId}::uuid and state in ('QUEUED','RUNNING')` as unknown as Array<{ count: number }>;
-  if ((active[0]?.count ?? 0) >= 3) throw new Error("REEL_QUEUE_FULL");
-  const dryRun = input.dryRun === true;
   // One active job per source (unique partial index render_jobs_one_active_per_source): a double
   // click or a second tab with a new requestId gets the job already running, never a second paid run.
   const activeForSource = () => sql`
@@ -78,10 +90,14 @@ export async function enqueueReelJob(sql: Sql, input: { profileId: string; sourc
   };
   const existing = await activeForSource();
   if (existing[0]) return reuse(existing[0]);
+  const active = await sql`
+    select count(*)::int as count from public.render_jobs
+    where profile_id=${input.profileId}::uuid and state in ('QUEUED','RUNNING')` as unknown as Array<{ count: number }>;
+  if ((active[0]?.count ?? 0) >= 3) throw new Error("REEL_QUEUE_FULL");
   try {
     const rows = await sql`
       insert into public.render_jobs (profile_id,source_variant_id,kind,steps_total,idempotency_key,input,requested_by)
-      values (${input.profileId}::uuid,${input.sourceVariantId}::uuid,${kind},${stepsTotal},${`${dryRun ? `${keyPrefix}-dry` : keyPrefix}:v1:${input.sourceVariantId}:${input.requestId}`},
+      values (${input.profileId}::uuid,${input.sourceVariantId}::uuid,${kind},${stepsTotal},${reelRequestKey(input)},
               ${JSON.stringify({ sourceVariantId: input.sourceVariantId, dryRun, duration, cinematic: input.cinematic })}::jsonb,${input.requestedBy})
       on conflict (idempotency_key) do update set updated_at=public.render_jobs.updated_at
       returning id::text, state, (xmax = 0) as created` as unknown as Array<{ id: string; state: string; created: boolean }>;
@@ -124,6 +140,19 @@ export async function yieldRenderJob(sql: Sql, job: RenderJob, retryInSeconds = 
     set state='QUEUED', claim_token=null, lease_expires_at=null, next_attempt_at=clock_timestamp()+make_interval(secs => ${retryInSeconds}),
         attempt_count=greatest(attempt_count-1,0), updated_at=clock_timestamp()
     where id=${job.id}::uuid and claim_token=${job.claim_token}::uuid and state='RUNNING'`;
+}
+
+export async function requeueDeniedReelVoice(sql: Sql, profileId: string, jobId: string) {
+  const rows = await sql`
+    update public.render_jobs
+    set state='QUEUED', next_attempt_at=clock_timestamp(), claim_token=null, lease_expires_at=null,
+        artifacts=artifacts || '{"voiceRecovery":true}'::jsonb, updated_at=clock_timestamp(),
+        last_error_code=null, last_error_message=null
+    where id=${jobId}::uuid and profile_id=${profileId}::uuid and state='FAILED' and step='VOICE' and kind='REEL_FACELESS'
+      and last_error_code in ('REEL_SARA_HTTP_401','REEL_SARA_HTTP_403','REEL_SARA_HTTP_404') and input ? 'cinematic'
+      and artifacts ? 'script' and not (artifacts ? 'voiceRecovery') and attempt_count < max_attempts
+    returning id::text` as unknown as Array<{ id: string }>;
+  return rows[0];
 }
 
 export function classifyRenderError(code: string) {

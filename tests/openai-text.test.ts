@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { countWebSearchCalls, estimateTerraCostUsd, estimateTextRequestUpperBoundUsd, extractWebSearchSources, generateSocialText, selectRelevantWebsiteContent } from "../api/_lib/openai-text.js";
+import { countWebSearchCalls, editorialQualityIssues, estimateTerraCostUsd, estimateTextRequestUpperBoundUsd, extractWebSearchSources, generateSocialText, selectRelevantWebsiteContent } from "../api/_lib/openai-text.js";
 
 let capturedUrl = "";
 let capturedInit: RequestInit | undefined;
@@ -322,6 +322,14 @@ const carouselResult = await generateSocialText({
 assert.equal(carouselResult.content.pillar, "Affitti brevi");
 assert.equal(carouselResult.content.variants[0].carouselSlides?.length, 4);
 assert.deepEqual(carouselResult.content.variants[0].carouselSlides?.map((slide) => slide.position), [1, 2, 3, 4]);
+const repeatedCarousel = structuredClone(carouselResult.content);
+const repeatedSlides = repeatedCarousel.variants[0].carouselSlides!;
+repeatedSlides[2].headline = repeatedSlides[1].headline.toUpperCase();
+repeatedSlides[2].visualBrief = ` ${repeatedSlides[1].visualBrief}.`;
+assert.deepEqual(
+  editorialQualityIssues(repeatedCarousel, "Organizzare il lancio dell'annuncio").filter((issue) => issue.startsWith("CAROUSEL_REPEATED_")),
+  ["CAROUSEL_REPEATED_HEADLINE:INSTAGRAM", "CAROUSEL_REPEATED_VISUALBRIEF:INSTAGRAM"],
+);
 assert.equal(carouselBody?.text.format.schema.properties.variants.items.properties.carouselSlides.maxItems, 10);
 
 const upperBound = estimateTextRequestUpperBoundUsd({ topic: "property manager", objective: "lead", providers: ["INSTAGRAM", "FACEBOOK", "LINKEDIN", "GBP"], formats: ["POST"], brand, researchMode: "BALANCED" });

@@ -369,6 +369,7 @@ export function ApprovalsPage() {
       const body = await response.json() as ImageResponse;
       if (!response.ok || !body.asset?.id) {
         await reload();
+        if (body.error === "CREATIVE_CONCEPT_REJECTED") throw new Error("Il concept visivo è troppo generico. Nel brief indica la scena e il dettaglio che deve far capire il messaggio.");
         throw new Error("Il visuale non è stato generato. Il copy resta salvato: riprova solo il visuale.");
       }
       await reload();
@@ -396,6 +397,7 @@ export function ApprovalsPage() {
       const body = await response.json() as ImageResponse;
       if (!response.ok || !body.asset?.id) {
         await reload();
+        if (body.error === "CREATIVE_CONCEPT_REJECTED") throw new Error("Il concept della slide è troppo generico. Nel suo brief indica l’azione o il dettaglio che questa slide deve mostrare.");
         throw new Error("Il visuale della slide non è stato generato. Testo e struttura restano salvati: riprova solo questa slide.");
       }
       await reload();

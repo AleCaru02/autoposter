@@ -28,7 +28,13 @@ type RenderJobView = {
   cinematic?: boolean;
 };
 type SourceVariant = { id: string; provider: string; format: string; hook: string | null; created_at: string };
-type Engine = { ready: boolean; missing: string[]; dryRunAvailable?: boolean; cinematicQuotes?: Record<string, number>; cinematicProvider?: "WAVESPEED" };
+const CINEMATIC_STATUS = {
+  PROVIDER: "Il servizio che crea le clip video va configurato.",
+  PLAN: "Il piano di questa attività deve abilitare i Reel cinematografici.",
+  MONTHLY_LIMIT: "Hai raggiunto la quota mensile di Reel o clip AI.",
+  QUOTE: "Il preventivo delle clip supera il limite configurato per Reel.",
+};
+type Engine = { ready: boolean; missing: string[]; unavailable?: boolean; dryRunAvailable?: boolean; cinematicQuotes?: Record<string, number>; cinematicUnavailable?: keyof typeof CINEMATIC_STATUS | null };
 type ReelMode = "LOCAL" | "CINEMATIC" | "REEL_FACELESS" | "REEL_AVATAR";
 
 /** Duration presets for a single Reel; "" keeps the profile default (30–60 s if not set). */
@@ -43,10 +49,9 @@ const DURATION_PRESETS: Record<string, { label: string; minSeconds?: number; max
 const STEP_LABEL: Record<string, string> = { SCRIPT: "Sceneggiatura", VISUALS: "Materiale visivo", VOICE: "Voce", AVATAR: "Avatar parlante", RENDER: "Montaggio video", QA: "Controllo qualità", DONE: "Completato" };
 const STATE_LABEL: Record<RenderJobView["state"], string> = { QUEUED: "In coda", RUNNING: "In lavorazione", READY_FOR_REVIEW: "Pronto per la revisione", FAILED: "Non riuscito", BLOCKED: "Bloccato dal budget", CANCELED: "Annullato" };
 const MISSING_LABEL: Record<string, string> = {
-  REEL_ENGINE_ENABLED: "attivazione del motore Reel (REEL_ENGINE_ENABLED)",
+  REEL_ENGINE_ENABLED: "attivazione del motore Reel",
   DATABASE_URL: "database",
   OPENAI_API_KEY: "chiave OpenAI",
-  FAL_KEY: "voce italiana Sara",
   BLOB_READ_WRITE_TOKEN: "archivio video (Vercel Blob)",
 };
 
@@ -93,6 +98,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   const [engine, setEngine] = useState<Engine | null>(null);
   const [jobs, setJobs] = useState<RenderJobView[]>([]);
   const [sources, setSources] = useState<SourceVariant[]>([]);
+  const [sourcesState, setSourcesState] = useState<"loading" | "ready" | "failed">("loading");
   const [sourceId, setSourceId] = useState("");
   const [durationKey, setDurationKey] = useState("");
   const [selectedMode, setSelectedMode] = useState<ReelMode | null>(null);
@@ -101,6 +107,8 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [reelFile, setReelFile] = useState<File | null>(null);
   const [localNotice, setLocalNotice] = useState<string | null>(null);
+  const [enqueueNotice, setEnqueueNotice] = useState<string | null>(null);
+  const pendingEnqueues = useRef(new Map<string, string>());
   const localUpload = useRef<{ profileId: string; sourceId: string; file: File; id: string; uploaded: boolean } | null>(null);
   const currentProfile = useRef(profileId);
   currentProfile.current = profileId;
@@ -109,7 +117,7 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     const requested = profileId;
     const result = await api(`/api/render/status?profileId=${encodeURIComponent(requested)}`);
     if (currentProfile.current !== requested) return;
-    if (!result.ok) { setEngine({ ready: false, missing: [] }); return; }
+    if (!result.ok) { setEngine({ ready: false, missing: [], unavailable: true }); return; }
     setEngine(result.body.engine as Engine);
     setJobs((result.body.jobs as RenderJobView[]) ?? []);
     // Avatar Reels need consent + a verified training video (checked again by the server).
@@ -119,13 +127,28 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
     setAvatarReady(Boolean(body?.consent?.scopes?.includes("FACE") && body.assets?.some((asset) => asset.kind === "VIDEO" && asset.status === "READY")));
   }, [profileId]);
 
+  const loadSources = useCallback(async () => {
+    setSourcesState("loading");
+    try {
+      const result = await neonClient.from("content_variants").select("id,provider,format,hook,created_at")
+        .eq("profile_id", profileId).in("format", ["POST", "STORY", "CAROUSEL"]).order("created_at", { ascending: false }).limit(20);
+      if (result.error) throw result.error;
+      if (currentProfile.current !== profileId) return;
+      const items = (result.data ?? []) as SourceVariant[];
+      setSources(items);
+      setSourceId((selected) => items.some((item) => item.id === selected) ? selected : "");
+      setSourcesState("ready");
+    } catch {
+      if (currentProfile.current === profileId) setSourcesState("failed");
+    }
+  }, [profileId]);
+
   useEffect(() => {
-    setJobs([]); setEngine(null); setSourceId(""); setError(null); setSelectedMode(null); setDurationKey("");
-    setReelFile(null); setLocalNotice(null); localUpload.current = null;
-    void refresh().catch(() => setEngine({ ready: false, missing: [] }));
-    void neonClient.from("content_variants").select("id,provider,format,hook,created_at").eq("profile_id", profileId).in("format", ["POST", "STORY", "CAROUSEL"]).order("created_at", { ascending: false }).limit(20)
-      .then((result) => { if (currentProfile.current === profileId && !result.error) setSources((result.data ?? []) as SourceVariant[]); });
-  }, [profileId, refresh]);
+    setJobs([]); setEngine(null); setSources([]); setSourceId(""); setAvatarReady(false); setError(null); setSelectedMode(null); setDurationKey("");
+    setReelFile(null); setLocalNotice(null); setEnqueueNotice(null); localUpload.current = null;
+    void refresh().catch(() => { if (currentProfile.current === profileId) setEngine({ ready: false, missing: [], unavailable: true }); });
+    void loadSources();
+  }, [profileId, refresh, loadSources]);
 
   const active = jobs.some((job) => job.state === "QUEUED" || job.state === "RUNNING");
   useEffect(() => {
@@ -142,6 +165,8 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
   const effectiveDuration = cinematic ? (quotes?.[durationKey] ? durationKey : defaultCinematicDuration ?? "") : durationKey === "30-30" ? "" : durationKey;
   const approvedMaxCostUsd = cinematic ? quotes?.[effectiveDuration] : undefined;
   const costLabel = approvedMaxCostUsd?.toLocaleString("it-IT", { style: "currency", currency: "USD" });
+  const selectedSource = sources.find((source) => source.id === sourceId);
+  const localStorageMissing = engine?.missing.includes("BLOB_READ_WRITE_TOKEN") === true;
 
   async function downloadLocalBrief() {
     if (!sourceId) return;
@@ -162,8 +187,11 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
       const link = document.createElement("a");
       link.href = url;
       link.download = "autoposter-reel.json";
+      link.hidden = true;
+      document.body.append(link);
       link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch {
       setError("Download del brief non riuscito. Controlla la connessione e riprova.");
     } finally {
@@ -214,54 +242,84 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
 
   async function createReel(dryRun = false) {
     if (!sourceId || (cinematic && !approvedMaxCostUsd)) return;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setEnqueueNotice(null);
+    const preset = DURATION_PRESETS[effectiveDuration];
+    const duration = preset?.minSeconds && preset.maxSeconds ? { minSeconds: preset.minSeconds, maxSeconds: preset.maxSeconds } : undefined;
+    const avatar = reelKind === "REEL_AVATAR";
+    const key = `post-automatici:reel:${profileId}:${sourceId}:${reelKind}:${effectiveDuration}`;
+    let requestId = pendingEnqueues.current.get(key);
+    try { requestId ??= sessionStorage.getItem(key) ?? undefined; } catch { /* in-memory retry remains available */ }
+    requestId ??= crypto.randomUUID();
+    pendingEnqueues.current.set(key, requestId);
+    try { sessionStorage.setItem(key, requestId); } catch { /* in-memory retry remains available */ }
+    const forgetAttempt = () => {
+      pendingEnqueues.current.delete(key);
+      try { sessionStorage.removeItem(key); } catch { /* storage may be unavailable */ }
+    };
     try {
-      const preset = DURATION_PRESETS[effectiveDuration];
-      const duration = preset?.minSeconds && preset.maxSeconds ? { minSeconds: preset.minSeconds, maxSeconds: preset.maxSeconds } : undefined;
-      const avatar = reelKind === "REEL_AVATAR";
       const result = await api("/api/render/enqueue", { method: "POST", body: JSON.stringify({
-        profileId, sourceVariantId: sourceId, requestId: crypto.randomUUID(), dryRun: avatar ? true : dryRun, duration,
+        profileId, sourceVariantId: sourceId, requestId, dryRun: avatar ? true : dryRun, duration,
         ...(avatar ? { kind: "REEL_AVATAR" } : {}), ...(cinematic ? { cinematic: true, approvedMaxCostUsd } : {}),
       }) });
       if (!result.ok) {
+        if (result.status >= 500) throw new Error("REEL_ENQUEUE_UNCONFIRMED");
+        forgetAttempt();
         const code = String(result.body.error ?? "");
         const detailed = /^(IDENTITY_|AVATAR_|REEL_CINEMATIC_|CAPABILITY_|AI_BUDGET_)/.test(code);
         setError(code === "REEL_QUEUE_FULL" ? "Ci sono già 3 Reel in lavorazione per questa attività." : code === "REEL_SOURCE_NOT_ELIGIBLE" ? "Il contenuto scelto non ha un testo sufficiente per un Reel." : code === "REEL_ENGINE_NOT_CONFIGURED" ? "Il motore Reel non è ancora configurato." : code === "REEL_DRY_RUN_NOT_ALLOWED" ? "L'anteprima simulata dell'avatar è disponibile solo nell'ambiente di test." : detailed ? errorMessage(code) : "Avvio del Reel non riuscito. Riprova.");
+        return;
       }
-      await refresh();
+      if (typeof result.body.jobId !== "string" || !result.body.jobId) throw new Error("REEL_ENQUEUE_UNCONFIRMED");
+      forgetAttempt();
+      setEnqueueNotice(result.body.created === false ? "Richiesta già ricevuta. Trovi il Reel negli ultimi lavori." : "Richiesta ricevuta. Segui il risultato negli ultimi Reel.");
+      await refresh().catch(() => undefined);
     } catch {
-      setError("Avvio del Reel non riuscito. Controlla la connessione e riprova.");
+      setError("Conferma di avvio non ricevuta. Riprova: verrà verificata la stessa richiesta.");
     } finally {
       setBusy(false);
     }
   }
 
-  return <section className="panel reel-studio" aria-labelledby="reel-studio-title">
+  async function recoverVoice(jobId: string) {
+    setBusy(true); setError(null); setEnqueueNotice(null);
+    try {
+      const result = await api("/api/render/recover-voice", { method: "POST", body: JSON.stringify({ profileId, jobId }) });
+      if (!result.ok) throw new Error("REEL_VOICE_RECOVERY_UNAVAILABLE");
+      setEnqueueNotice("Il Reel riparte dalla voce italiana. Il copione e il tetto di spesa restano quelli del lavoro originale.");
+      await refresh().catch(() => undefined);
+    } catch {
+      setError("Non è stato possibile riprendere la voce. Aggiorna gli ultimi Reel per vedere lo stato.");
+    } finally { setBusy(false); }
+  }
+
+  return <section id="reel-studio" className="panel reel-studio" aria-labelledby="reel-studio-title">
     <header className="reel-studio-header">
       <Clapperboard size={22} aria-hidden="true" />
       <div>
         <p className="eyebrow">Reel · video 9:16</p>
         <h2 id="reel-studio-title">Trasforma un contenuto in Reel</h2>
-        <p>Prepara un Reel con voce italiana Sara, scene animate e sottotitoli.</p>
+        <p>Parti da un post, una storia o un carosello già salvato. Monta il video sul PC oppure scegli la generazione con clip AI, quando disponibile.</p>
       </div>
     </header>
 
-    {!local && engine && !engine.ready && <div className="reel-config-state" role="status">
+    {engine && !engine.ready && <div className="reel-config-state" role="status">
       <TriangleAlert size={16} aria-hidden="true" />
-      <span>Da configurare{engine.missing.length ? `: ${engine.missing.map((key) => MISSING_LABEL[key] ?? key).join(", ")}` : ""}. Puoi preparare i contenuti, ma la generazione video è disattivata.</span>
+      <span>{engine.unavailable ? "Stato della generazione AI non disponibile. Puoi ancora scaricare il brief per il PC." :
+        `Generazione AI da configurare${engine.missing.length ? `: ${engine.missing.map((key) => MISSING_LABEL[key] ?? key).join(", ")}` : ""}. Il brief per il PC è disponibile.`}</span>
     </div>}
+    {engine?.ready && !defaultCinematicDuration && <p className="field-help reel-feedback" role="status">{engine.cinematicUnavailable ? CINEMATIC_STATUS[engine.cinematicUnavailable] : "La generazione cinematografica è indisponibile per questa attività."} Puoi usare il montaggio sul PC.</p>}
 
     <div className="reel-create-row">
       <label>Contenuto di partenza
-        <select value={sourceId} onChange={(event) => { setSourceId(event.target.value); setReelFile(null); setLocalNotice(null); }} disabled={busy || (!local && !engine?.ready)}>
+        <select value={sourceId} onChange={(event) => { setSourceId(event.target.value); setReelFile(null); setLocalNotice(null); setEnqueueNotice(null); }} disabled={busy || sourcesState !== "ready" || !sources.length || (!local && !engine?.ready)}>
           <option value="">Scegli un contenuto…</option>
           {sources.map((source) => <option key={source.id} value={source.id}>{source.provider} · {source.format} · {(source.hook ?? "Senza hook").slice(0, 70)}</option>)}
         </select>
       </label>
-      <label>Tipo
-        <select value={reelKind} onChange={(event) => setSelectedMode(event.target.value as ReelMode)} disabled={busy}>
-          <option value="LOCAL">Sul computer · 0 € di API</option>
-          <option value="CINEMATIC" disabled={!engine?.ready || !defaultCinematicDuration}>{engine?.cinematicProvider === "WAVESPEED" ? "Cinematografico AI · 30 s" : "Cinematografico · clip video"}{defaultCinematicDuration ? "" : " (da attivare)"}</option>
+      <label>Come vuoi creare il video?
+        <select value={reelKind} onChange={(event) => { setSelectedMode(event.target.value as ReelMode); setError(null); setEnqueueNotice(null); }} disabled={busy}>
+          <option value="LOCAL">Montaggio sul PC</option>
+          <option value="CINEMATIC" disabled={!engine?.ready || !defaultCinematicDuration}>Cinematografico AI</option>
           {engine?.dryRunAvailable && <option value="REEL_FACELESS" disabled={!engine?.ready}>Prova tecnica a costo zero</option>}
           <option value="REEL_AVATAR" disabled={!engine?.ready || !avatarReady || !engine?.dryRunAvailable}>Con il mio avatar · anteprima simulata{avatarReady ? "" : " (configura l'avatar)"}</option>
         </select>
@@ -271,28 +329,39 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
           {Object.entries(DURATION_PRESETS).filter(([key]) => cinematic ? quotes?.[key] : key !== "30-30").map(([key, preset]) => <option key={key || "default"} value={key}>{preset.label}</option>)}
         </select>
       </label>
-      {local ? <button className="primary-button" type="button" onClick={() => void downloadLocalBrief()} disabled={!sourceId || busy}>
+      {local ? <button className="primary-button" type="button" onClick={() => void downloadLocalBrief()} disabled={!sourceId || sourcesState !== "ready" || busy}>
         {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} Scarica brief per il PC
-      </button> : <button className="primary-button" type="button" onClick={() => void createReel(reelKind === "REEL_FACELESS")} disabled={!engine?.ready || !sourceId || busy || (cinematic && !approvedMaxCostUsd)}>
+      </button> : <button className="primary-button" type="button" onClick={() => void createReel(reelKind === "REEL_FACELESS")} disabled={!engine?.ready || !sourceId || sourcesState !== "ready" || busy || (cinematic && !approvedMaxCostUsd)}>
         {busy ? <LoaderCircle className="spin" size={16} /> : <Clapperboard size={16} />} {cinematic ? `Genera Reel · max ${costLabel ?? "—"}` : reelKind === "REEL_AVATAR" ? "Crea anteprima avatar" : "Avvia prova a secco"}
       </button>}
     </div>
+    {selectedSource?.hook && <p className="reel-selected-source"><strong>Contenuto scelto</strong><span>{selectedSource.hook}</span></p>}
+    {sourcesState === "loading" && <p className="field-help reel-feedback" role="status">Cerco i contenuti di questa attività…</p>}
+    {sourcesState === "ready" && !sources.length && <p className="field-help reel-feedback">Salva un post, una storia o un carosello nelle Revisioni per usarlo come base del Reel.</p>}
+    {sourcesState === "failed" && <div className="reel-config-state" role="alert">
+      <span>Non ho potuto caricare i contenuti di questa attività.</span>
+      <button type="button" className="secondary-button" onClick={() => void loadSources()}>Riprova</button>
+    </div>}
     {local && <div className="reel-local-import">
-      <p className="field-help">Il brief include il contenuto sorgente, il piano editoriale e il brand. Carica il video generato sul PC per lo stesso contenuto.</p>
-      <label>Reel generato in locale
-        <input key={`${profileId}:${sourceId}`} aria-label="File MP4 del Reel" type="file" accept=".mp4,video/mp4" disabled={busy || !sourceId}
+      <div><h3>Carica il video che hai montato</h3><p className="field-help">Esporta il brief con testo, piano e brand senza costi di generazione. {localStorageMissing ? "Per caricare un MP4, l’archivio video va configurato." : "Quando il montaggio è pronto sul PC, carica qui l’MP4 per mandarlo in Revisione."}</p></div>
+      <label>File del Reel
+        <input key={`${profileId}:${sourceId}`} aria-label="File MP4 del Reel" type="file" accept=".mp4,video/mp4" disabled={busy || !sourceId || localStorageMissing}
           onChange={event => { setReelFile(event.target.files?.[0] ?? null); setLocalNotice(null); }} />
       </label>
-      <button className="secondary-button" type="button" onClick={() => void addLocalReel()} disabled={busy || !sourceId || !reelFile}>
+      <button className="secondary-button" type="button" onClick={() => void addLocalReel()} disabled={busy || !sourceId || !reelFile || localStorageMissing}>
         {busy ? "Elaborazione…" : "Carica MP4 in Revisione"}
       </button>
       {localNotice && <p role="status">{localNotice} <NavLink to="/app/approvazioni">Apri Revisioni</NavLink></p>}
     </div>}
-    {cinematic && <p className="field-help">Il tetto include riprese, voce e sceneggiatura nel budget AI dell'attività.</p>}
+    {cinematic && <p className="field-help reel-feedback">Il tetto include riprese, voce e sceneggiatura nel budget AI dell’attività.</p>}
+    {enqueueNotice && <p className="reel-request-confirmed" role="status">{enqueueNotice}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
 
     <div className="reel-job-list">
-      <div className="reel-job-list-head"><h3>Ultimi Reel</h3><button className="text-button" type="button" onClick={() => void refresh()}><RefreshCcw size={13} /> Aggiorna</button></div>
+      <div className="reel-job-list-head"><h3>Ultimi Reel</h3><button className="secondary-button" type="button" onClick={() => {
+        void refresh().catch(() => setError("Non ho potuto aggiornare gli ultimi Reel. Riprova."));
+        void loadSources();
+      }}><RefreshCcw size={13} aria-hidden="true" /> Aggiorna</button></div>
       {!jobs.length && <p className="field-help">Nessun Reel ancora creato per questa attività.</p>}
       {jobs.map((job) => <article className={`reel-job reel-job-${job.state.toLowerCase()}`} key={job.id}>
         <header>
@@ -308,6 +377,8 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
         <footer>
           <small>{new Date(job.created_at).toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" })}{job.duration_seconds ? ` · ${job.duration_seconds.toFixed(1)} s` : ""} · {job.cinematic ? "costo stimato" : "costo"} {job.cost_usd.toFixed(2)} $</small>
           {job.state === "READY_FOR_REVIEW" && <NavLink className="secondary-button" to="/app/approvazioni">Rivedi e approva</NavLink>}
+          {job.state === "FAILED" && job.cinematic && /^REEL_SARA_HTTP_(401|403|404)$/.test(job.last_error_code ?? "") &&
+            <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverVoice(job.id)}>Riprendi con voce alternativa</button>}
         </footer>
       </article>)}
     </div>

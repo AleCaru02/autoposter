@@ -88,6 +88,9 @@ export async function findReusableAsset(input: { visualBrief: string; aspectRati
     if (asset.quality_status && asset.quality_status !== "PASS") continue;
     if (asset.identity_status === "BLOCK") continue;
     const metadata = object(asset.metadata);
+    // A flattened graphic carries another post's copy, layout and brand treatment.
+    // The operation cache already handles retries of the exact same render.
+    if (metadata.text_compositor) continue;
     if (metadata.visual_fingerprint === fingerprint) {
       matches.push({ asset, score: 1, reason: "EXACT_VISUAL_FINGERPRINT" });
       continue;

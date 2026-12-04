@@ -244,8 +244,10 @@ export class TextGenerationMetering {
     });
   }
 
-  async commit(eventId: string) {
-    await this.usage.commitUsage(eventId);
+  async commit(eventId: string, formatEventIds: readonly string[] = []) {
+    if (formatEventIds.length) {
+      await this.sql.transaction([...formatEventIds, eventId].map((id) => this.sql`select (public.commit_capability_usage(${id}::uuid)).*`));
+    } else await this.usage.commitUsage(eventId);
     await this.usage.mergeUsageEventMetadata(eventId, {
       execution_state: "COMMITTED",
       progress_stage: "COMMITTED",

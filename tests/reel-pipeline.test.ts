@@ -75,6 +75,11 @@ const script: ReelScript = {
 
 // --- Deterministic guards ---
 assert.deepEqual(validateReelScript(script, source, { minSeconds: 30, maxSeconds: 35 }), [], "lo script fedele alla fonte è valido nel profilo breve");
+const repeatedShotScript = {
+  ...script,
+  scenes: script.scenes.map((scene, index) => index === 1 ? { ...scene, visualBrief: `${script.scenes[0].visualBrief.toUpperCase()}!` } : scene),
+};
+assert.ok(validateReelScript(repeatedShotScript, source).includes("REEL_SCRIPT_REPEATED_SHOT"), "a shot must advance the sequence");
 assert.deepEqual(unsupportedScriptClaims({ ...script, caption: "Abbiamo aumentato i ricavi del 35% per 120 proprietari." }, source).sort(), ["NUMBER_NOT_IN_SOURCE:120", "NUMBER_NOT_IN_SOURCE:35"]);
 assert.ok(unsupportedScriptClaims({ ...script, cta: "Leggi le recensioni dei nostri ospiti" }, source).some((issue) => issue.startsWith("SOCIAL_PROOF_NOT_IN_SOURCE")), "recensioni non presenti nella fonte vengono bloccate");
 const durations = sceneDurations(script, 12);

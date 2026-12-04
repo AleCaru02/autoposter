@@ -1,6 +1,6 @@
 import type { ActivityBudgetPreflight } from "./activity-budget.js";
 import type { ContentImportance } from "./ai-brain-policy.js";
-import { FINAL_IMAGE_MODEL, generateOpenAIImage, type OpenAIImageResult } from "./openai-image.js";
+import { FINAL_IMAGE_MODEL, generateOpenAIImage, type GenerateImageOptions, type OpenAIImageResult } from "./openai-image.js";
 import { routeAiTask, type RouterEnvironment } from "./model-router.js";
 import type { ImageSocialFormat, ImageSocialProvider } from "./openai-image.js";
 
@@ -20,7 +20,7 @@ export type RoutedImageOptions = {
   visualBrief: string;
   caption?: string | null;
   additionalDirection?: string | null;
-  typography?: { brand: string; headline: string; subheadline?: string | null; logoDataUrl?: string | null; style?: { panelColor?: string; textColor?: string; brandColor?: string; panelOpacity?: number; accentColor?: string; canvasColor?: string; layout?: "TOP_GRADIENT" | "BOTTOM_GRADIENT" | "EDITORIAL_SPLIT" } } | null;
+  typography?: GenerateImageOptions["typography"];
   reusableAssetAvailable?: boolean;
   difficultPhotoEditing?: boolean;
   fetcher?: typeof fetch;

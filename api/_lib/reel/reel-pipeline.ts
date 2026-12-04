@@ -48,6 +48,7 @@ export type ReelArtifacts = {
   scenes?: Array<StoredArtifact & { index: number; kind?: "VIDEO" }>;
   clipRequests?: Array<{ index: number; requestId: string; expiresAt: number }>;
   voice?: ReelVoiceArtifact;
+  voiceRecovery?: true;
   video?: StoredArtifact & { probe: ReelProbe; renderMs: number; loudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb" | "lra">; narrationLoudness?: Pick<LoudnessMeasure, "integratedLufs" | "truePeakDb">; narrationPauseSeconds?: number };
   cover?: StoredArtifact;
   qa?: { technical: "PASS" | "FAIL"; errors: string[] };
@@ -97,7 +98,7 @@ export type ReelDeps = {
     submit(input: { index: number; prompt: string; seconds: number; quote: CinematicQuote; quotedCostUsd: number }): Promise<string>;
     collect(job: RenderJob, index: number, requestId: string): Promise<StoredArtifact | null>;
   };
-  synthesize(text: string, tone: string | null, policy: ReelDurationPolicy): Promise<{
+  synthesize(text: string, tone: string | null, policy: ReelDurationPolicy, recoverVoice?: boolean): Promise<{
     value: { audio: Uint8Array; model: string; voice: string; mimeType?: "audio/wav"; matchedScript?: boolean };
     usage: TechnicalUsage[];
   }>;
@@ -193,14 +194,18 @@ export async function runScript(job: RenderJob, deps: ReelDeps, context: ReelCon
   let script = first.value;
   let attempts = 1;
   let errors = validateReelScript(script, context.source, policy, exactScenes);
-  const canCorrect = errors.length > 0 && errors.every((code) => (REEL_SCRIPT_LENGTH_ERRORS as readonly string[]).includes(code) || code === "REEL_SCRIPT_MOTION_MISSING" || code === "REEL_SCRIPT_EDITORIAL_CTA");
+  const canCorrect = errors.length > 0 && errors.every((code) =>
+    (REEL_SCRIPT_LENGTH_ERRORS as readonly string[]).includes(code)
+    || ["REEL_SCRIPT_MOTION_MISSING", "REEL_SCRIPT_EDITORIAL_CTA", "REEL_SCRIPT_REPEATED_SHOT", "REEL_SCRIPT_VISUAL_BRIEF_WEAK"].includes(code));
   if (canCorrect) {
     // One corrective rewrite (~0,01 $) is far cheaper than paying images for a Reel that is too long.
     assertWithinJobCap({ ...job, cost_usd: job.cost_usd + cost }, REEL_COST_RESERVE_USD.script + worstRest, capUsd);
     const words = countWords(narrationText(script));
     const sceneCount = exactScenes ? `${exactScenes} scene` : `${targets.minScenes}-${targets.maxScenes} scene`;
     const fixMotion = errors.includes("REEL_SCRIPT_MOTION_MISSING") ? " In almeno due scene indica una reazione grafica valida con le posizioni del gesto e l'istante in cui avviene." : "";
-    const feedback = `La versione precedente aveva ${words} parole e ${script.scenes.length} scene. Riscrivila con ${targets.minWords}-${targets.maxWords} parole totali di voiceover e ${sceneCount}, mantenendo hook, messaggio e call to action.${fixMotion}`;
+    const fixVisuals = errors.some((code) => code === "REEL_SCRIPT_REPEATED_SHOT" || code === "REEL_SCRIPT_VISUAL_BRIEF_WEAK")
+      ? " Correggi le inquadrature ripetute o generiche. Fai avanzare un gesto, mostra una prova da vicino o cambia lo stato di un oggetto. Mantieni la stessa ambientazione e palette." : "";
+    const feedback = `La versione precedente aveva ${words} parole e ${script.scenes.length} scene. Riscrivila con ${targets.minWords}-${targets.maxWords} parole totali di voiceover e ${sceneCount}, mantenendo hook, messaggio e call to action.${fixMotion}${fixVisuals}`;
     const second = await request(`reel-script:v1:${job.id}:fix1`, feedback);
     cost += second.costUsd;
     script = second.value;
@@ -223,12 +228,12 @@ export async function runVoice(job: RenderJob, deps: ReelDeps, context: ReelCont
   const text = narrationText(script);
   const result = await deps.metered<ReelVoiceArtifact>({
     capability: "ai.voice.tts",
-    idempotencyKey: `reel-tts:v1:${job.id}`,
+    idempotencyKey: `reel-tts:v1:${job.id}${job.artifacts.voiceRecovery ? ":recovery" : ""}`,
     estimatedUsd: REEL_COST_RESERVE_USD.voice,
     // Audio is measured, fitted to the policy and stored inside the metered call: a resume after
     // commit reuses the stored file and the stored decision.
     run: async () => {
-      const spoken = await deps.synthesize(text, context.source.tone, policy);
+      const spoken = await deps.synthesize(text, context.source.tone, policy, job.artifacts.voiceRecovery);
       const dir = mkdtempSync(join(tmpdir(), "reel-voice-"));
       try {
         const rawPath = join(dir, spoken.value.mimeType === "audio/wav" ? "voice-raw.wav" : "voice-raw.mp3");

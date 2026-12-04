@@ -10,6 +10,7 @@ export const config = { maxDuration: 60 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function publicGenerationError(detail: string) {
+  if (detail === "OPENAI_EDITORIAL_QUALITY_BLOCKED") return "EDITORIAL_QUALITY_BLOCKED";
   if (detail === "OPENAI_FACTCHECK_NEEDS_SOURCE") return "FACTCHECK_NEEDS_SOURCE";
   if (detail === "OPENAI_FACTCHECK_BLOCK") return "FACTCHECK_BLOCKED";
   if (detail === "OPENAI_RESEARCH_BLOCKED" || detail === "AI_BRAIN_INSUFFICIENT_SOURCES") return "RESEARCH_INSUFFICIENT";

@@ -51,6 +51,7 @@ function summaryField(value: unknown) {
 }
 
 function publicGenerationError(detail: string) {
+  if (detail === "OPENAI_EDITORIAL_QUALITY_BLOCKED") return "EDITORIAL_QUALITY_BLOCKED";
   if (detail === "OPENAI_FACTCHECK_NEEDS_SOURCE") return "FACTCHECK_NEEDS_SOURCE";
   if (detail === "OPENAI_FACTCHECK_BLOCK") return "FACTCHECK_BLOCKED";
   if (detail === "OPENAI_RESEARCH_BLOCKED" || detail === "AI_BRAIN_INSUFFICIENT_SOURCES") return "RESEARCH_INSUFFICIENT";

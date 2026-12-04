@@ -10,12 +10,14 @@ import { verifiedCustomerAuthUserId } from "./_lib/verified-customer-auth.js";
 import { buildPersonalBrandEditorialContext, loadEditorialProfile, loadProfileBrandContext, resolvePersonalBrandSource } from "./_lib/personal-brand-sources.js";
 import { neonDataApiUrl } from "./_lib/neon-endpoints.js";
 import { dataApiFetch } from "./_lib/cold-start-fetch.js";
+import { EntitlementUsageService } from "./_lib/entitlement-usage.js";
 
 export const config = { maxDuration: 60 };
 
 const DATA_API = neonDataApiUrl();
 const VALID_PROVIDERS = new Set<SocialProvider>(["INSTAGRAM", "FACEBOOK", "LINKEDIN", "GBP"]);
 const VALID_FORMATS = new Set<SocialFormat>(["POST", "CAROUSEL", "STORY"]);
+const FORMAT_CAPABILITY = { POST: "ai.content.post", CAROUSEL: "ai.content.carousel", STORY: "ai.content.story" } as const;
 
 
 type RecentItemRow = { id: string; topic: string; title: string | null };
@@ -65,14 +67,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const operationIdentityHeader = req.headers["x-post-automatici-operation-id"];
   const operationIdentity = (Array.isArray(operationIdentityHeader) ? operationIdentityHeader[0] : operationIdentityHeader || "").trim();
   if (!/^[A-Za-z0-9._:-]{16,128}$/.test(operationIdentity)) return res.status(400).json({ error: "OPERATION_ID_REQUIRED" });
-  const providers = Array.isArray(req.body?.providers) ? req.body.providers.filter((value: unknown): value is SocialProvider => typeof value === "string" && VALID_PROVIDERS.has(value as SocialProvider)) : [];
-  const formats = Array.isArray(req.body?.formats) ? req.body.formats.filter((value: unknown): value is SocialFormat => typeof value === "string" && VALID_FORMATS.has(value as SocialFormat)) : [];
+  const providers = Array.isArray(req.body?.providers) ? [...new Set<SocialProvider>(req.body.providers.filter((value: unknown): value is SocialProvider => typeof value === "string" && VALID_PROVIDERS.has(value as SocialProvider)))] : [];
+  const formats = Array.isArray(req.body?.formats) ? [...new Set<SocialFormat>(req.body.formats.filter((value: unknown): value is SocialFormat => typeof value === "string" && VALID_FORMATS.has(value as SocialFormat)))] : [];
   if (!profileId || !topic) return res.status(400).json({ error: "PROFILE_AND_TOPIC_REQUIRED" });
   if (!providers.length || !formats.length) return res.status(400).json({ error: "PROVIDERS_AND_FORMATS_REQUIRED" });
 
   let activeMeter: TextGenerationMetering | null = null;
   let activeEventId: string | null = null;
   let logicalCommitted = false;
+  const usage = new EntitlementUsageService(process.env.DATABASE_URL);
+  const formatEventIds: string[] = [];
   try {
     const authUserId = await verifiedCustomerAuthUserId(token, process.env.DATABASE_URL);
     if (!authUserId) return res.status(401).json({ error: "AUTH_REQUIRED" });
@@ -166,6 +170,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(429).json({ error: activityBudget.reason ?? "AI_BUDGET_HARD_STOP", budget: activityBudget });
     }
 
+    const textEntitlement = await usage.getEntitlement(profileId, "ai.content.generate_text");
+    if (textEntitlement?.source.startsWith("PACKAGE:billing_")) {
+      for (const format of formats) {
+        const quota = await usage.reserveUsage({ profileId, capabilityKey: FORMAT_CAPABILITY[format], quantity: providers.length,
+          idempotencyKey: `${reservation.operationKey}:${format}`, source: "AI_TEXT_MANUAL_FORMAT", referenceId: eventId });
+        if (!quota.allowed || !quota.result?.event_id) throw new Error("CONTENT_FORMAT_MONTHLY_LIMIT");
+        formatEventIds.push(quota.result.event_id);
+      }
+    }
+
     await meter.markProviderStarted(eventId, requestUpperBoundUsd);
     const result = await generateSocialText({ apiKey: process.env.OPENAI_API_KEY, topic: enriched.topic, qualityBrief: topic, objective, providers, formats, brand: context, researchMode, cacheKey: `post-automatici:${profileId}` });
     await meter.persistTechnicalEvents(profileId, eventId, technicalEventsFromTextResult(result, {
@@ -190,6 +204,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
 
     if (bestDuplicate) {
+      await Promise.all(formatEventIds.map((id) => usage.releaseUsage(id)));
       await meter.release(eventId, "DUPLICATE_CONTENT");
       return res.status(409).json({
         error: "DUPLICATE_CONTENT",
@@ -212,17 +227,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       },
     };
     await meter.storeResult(eventId, { response: responseBody });
-    await meter.commit(eventId);
+    await meter.commit(eventId, formatEventIds);
     logicalCommitted = true;
     return res.status(200).json(responseBody);
   } catch (reason) {
     if (activeMeter && activeEventId && reason instanceof OpenAITextPipelineError) await activeMeter.persistTechnicalEvents(profileId, activeEventId, reason.technicalEvents).catch(() => undefined);
     if (activeMeter && activeEventId && !logicalCommitted) await activeMeter.release(activeEventId, reason instanceof Error ? reason.message : "GENERATION_FAILED").catch(() => undefined);
+    if (!logicalCommitted) await Promise.allSettled(formatEventIds.map((id) => usage.releaseUsage(id)));
     const detail = reason instanceof Error ? reason.message : "UNKNOWN_GENERATION_ERROR";
     console.error("generate-text", { profileId, detail });
     if (detail === "PROVIDER_COST_BUDGET_REACHED") return res.status(429).json({ error: detail });
+    if (detail === "CONTENT_FORMAT_MONTHLY_LIMIT") return res.status(429).json({ error: detail });
     if (detail === "PERSONAL_BRAND_SOURCE_NOT_AUTHORIZED") return res.status(403).json({ error: detail });
     if (detail === "PROFILE_NOT_FOUND") return res.status(404).json({ error: detail });
+    if (detail === "OPENAI_EDITORIAL_QUALITY_BLOCKED") return res.status(422).json({ error: "EDITORIAL_QUALITY_BLOCKED" });
     const status = detail.startsWith("OPENAI_") ? 502 : detail.startsWith("METERING_FAILED") ? 503 : 500;
     return res.status(status).json({ error: detail.startsWith("METERING_FAILED") ? "METERING_FAILED" : "GENERATION_FAILED" });
   }

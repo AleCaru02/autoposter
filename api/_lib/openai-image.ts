@@ -1,6 +1,7 @@
 import { runOpenAIMediaManager } from "./openai-media-manager.js";
 import { platformVisualStrategyPrompt } from "./social-platform-strategy.js";
-import { socialCreativeDirection, creativeConceptIssues } from "./social-creative-direction.js";
+import { editorialProofFraming, socialCreativeDirection, creativeConceptIssues } from "./social-creative-direction.js";
+import type { TypographyStyle } from "./deterministic-text-compositor.js";
 import { personalBrandVisualSystem } from "./personal-brand-visual-system.js";
 import { fetchOpenAiQaWithRetry, openAiQaFailureCode } from "./openai-qa-retry.js";
 
@@ -8,7 +9,7 @@ export type ImageSocialFormat = "POST" | "CAROUSEL" | "STORY";
 export type ImageSocialProvider = "INSTAGRAM" | "FACEBOOK" | "LINKEDIN" | "GBP";
 export const FINAL_IMAGE_MODEL = "gpt-image-2.5-sunburst" as const;
 export const DRAFT_IMAGE_MODEL = "gpt-image-2.5-flare" as const;
-export const IMAGE_PROMPT_VERSION = "2026-12-02-images-2.5" as const;
+export const IMAGE_PROMPT_VERSION = "2026-12-03-images-2.5-editorial" as const;
 
 export type FinalImageModel = typeof FINAL_IMAGE_MODEL;
 export type ImageQuality = "high" | "xhigh" | "max";
@@ -81,7 +82,7 @@ export type GenerateImageOptions = {
   visualBrief: string;
   caption?: string | null;
   additionalDirection?: string | null;
-  typography?: { brand: string; headline: string; subheadline?: string | null; logoDataUrl?: string | null; style?: { panelColor?: string; textColor?: string; brandColor?: string; panelOpacity?: number; accentColor?: string; canvasColor?: string; layout?: "TOP_GRADIENT" | "BOTTOM_GRADIENT" | "EDITORIAL_SPLIT" } } | null;
+  typography?: { brand: string; headline: string; subheadline?: string | null; logoDataUrl?: string | null; style?: TypographyStyle } | null;
   fetcher?: typeof fetch;
 };
 
@@ -127,6 +128,7 @@ export function buildImageGuardrails(options: Omit<GenerateImageOptions, "apiKey
     "NON renderizzare testo, lettere, numeri, loghi, watermark, badge, etichette o UI fittizia. AutoPoster applicherà copy e brand dopo la generazione con un renderer deterministico.",
     options.typography?.style?.layout === "EDITORIAL_SPLIT"
       ? "IMPAGINAZIONE MAGAZINE: SOLO IL 45% DESTRO della fotografia sarà visibile. Il 55% SINISTRO è una colonna di tipografia scura disegnata successivamente. Inquadra tutta la scena decisiva a DESTRA (dal 58% al 95% della larghezza), senza tagliare il soggetto. Non generare layout grafici, pannelli o testi nei pixel."
+      : options.typography?.style?.layout === "EDITORIAL_PROOF" ? editorialProofFraming
       : options.typography?.style?.layout === "BOTTOM_GRADIENT"
         ? "Il renderer applica headline e brand sul TERZO INFERIORE con un leggero gradiente scuro: soggetto e azione devono restare riconoscibili nei 60% SUPERIORI. Non creare già pannelli, gradienti o testo nel render AI."
         : "Riserva una zona editoriale pulita nel TERZO SUPERIORE, dove il renderer applicherà headline e brand con un leggero gradiente scuro: soggetto e azione devono stare nella metà inferiore. Non creare già pannelli, gradienti o testo nel render AI.",
