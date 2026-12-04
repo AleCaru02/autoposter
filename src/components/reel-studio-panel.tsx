@@ -398,6 +398,8 @@ export function ReelStudioPanel({ profileId }: { profileId: string }) {
           {job.state === "FAILED" && job.cinematic && (/^REEL_SARA_HTTP_(401|403|404)$/.test(job.last_error_code ?? "") ||
             (job.last_error_code === "REEL_VOICE_TOO_LONG" && !job.voice_timing_retry_exhausted)) &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice")}>{job.last_error_code === "REEL_VOICE_TOO_LONG" ? "Riprova con voce più breve" : "Riprendi con voce alternativa"}</button>}
+          {job.state === "FAILED" && job.design_mode && !job.voice_timing_retry_exhausted && /^REEL_VOICE_(TOO_LONG|TOO_SHORT|PAUSE_TOO_LONG)$/.test(job.last_error_code ?? "") &&
+            <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "voice")}>Adatta la voce a 30 secondi</button>}
           {job.state === "FAILED" && job.cinematic && /^(REEL_WAVESPEED_HTTP_429|REEL_CINEMATIC_MEDIA_HOST_UNTRUSTED)$/.test(job.last_error_code ?? "") && !job.clip_retry_exhausted &&
             <button type="button" className="secondary-button" disabled={busy || !engine?.ready} onClick={() => void recoverJob(job.id, "clips")}>Riprendi le clip</button>}
           {job.state === "FAILED" && job.step === "DONE" && job.last_error_code === "REEL_SARA_REQUIRED" &&

@@ -149,13 +149,16 @@ export async function requeueDeniedReelVoice(sql: Sql, profileId: string, jobId:
   const rows = await sql`
     update public.render_jobs
     set state='QUEUED', next_attempt_at=clock_timestamp(), claim_token=null, lease_expires_at=null,
-        artifacts=case when last_error_code='REEL_VOICE_TOO_LONG' then (artifacts - 'voice') || '{"voiceTimingRetry":true}'::jsonb
+        artifacts=case when last_error_code in ('REEL_VOICE_TOO_LONG','REEL_VOICE_TOO_SHORT','REEL_VOICE_PAUSE_TOO_LONG') then
+          (artifacts - 'voice') || jsonb_build_object('voiceTimingRetry', true, 'voiceTimingPreviousSeconds', artifacts->'voice'->'rawSeconds')
           else artifacts || '{"voiceRecovery":true}'::jsonb end, updated_at=clock_timestamp(),
         last_error_code=null, last_error_message=null
     where id=${jobId}::uuid and profile_id=${profileId}::uuid and state='FAILED' and step='VOICE' and kind='REEL_FACELESS'
-      and ((last_error_code in ('REEL_SARA_HTTP_401','REEL_SARA_HTTP_403','REEL_SARA_HTTP_404') and not (artifacts ? 'voiceRecovery'))
-        or (last_error_code='REEL_VOICE_TOO_LONG' and not (artifacts ? 'voiceTimingRetry')))
-      and input ? 'cinematic' and artifacts ? 'script' and attempt_count < max_attempts
+      and ((input ? 'cinematic' and last_error_code in ('REEL_SARA_HTTP_401','REEL_SARA_HTTP_403','REEL_SARA_HTTP_404') and not (artifacts ? 'voiceRecovery'))
+        or (not (artifacts ? 'voiceTimingRetry') and (
+          (input ? 'cinematic' and last_error_code='REEL_VOICE_TOO_LONG')
+          or (input->>'designMode' in ('OPENAI','COMPARE') and last_error_code in ('REEL_VOICE_TOO_LONG','REEL_VOICE_TOO_SHORT','REEL_VOICE_PAUSE_TOO_LONG')))))
+      and artifacts ? 'script' and attempt_count < max_attempts
     returning id::text` as unknown as Array<{ id: string }>;
   return rows[0];
 }

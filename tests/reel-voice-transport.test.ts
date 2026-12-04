@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { synthesizeNarration } from "../api/_lib/reel/openai-tts.js";
+import { fixedNarrationSpeed, synthesizeNarration } from "../api/_lib/reel/openai-tts.js";
 import { REALTIME_NARRATION_MODEL, reelUsesRealtimeVoice, synthesizeRealtimeNarration } from "../api/_lib/reel/openai-realtime-voice.js";
 
 const script = "Test isolato della voce italiana, senza chiamate al provider.";
@@ -22,6 +22,17 @@ const preConnect = fixture([fetchFailure("EAI_AGAIN"), new Response(new Uint8Arr
 const audio = await synthesizeNarration({ apiKey: "test-key", text: script, fetcher: preConnect.fetcher });
 assert.equal(audio.audio.byteLength, 2400);
 assert.equal(preConnect.calls(), 2);
+
+assert.equal(fixedNarrationSpeed(29), 1.06);
+assert.equal(fixedNarrationSpeed(29, 24), 0.85);
+assert.equal(fixedNarrationSpeed(29, 85), 1.35);
+await synthesizeNarration({ apiKey: "test-key", text: script, targetSeconds: 29, previousSeconds: 35, fetcher: async (_url, init) => {
+  const body = JSON.parse(String(init?.body));
+  assert.equal(body.input, script, "timing recovery keeps the same narration");
+  assert.equal(body.speed, 1.21);
+  assert.match(body.instructions, /circa 29 secondi/);
+  return new Response(new Uint8Array(2400));
+} });
 
 const disconnected = fixture([fetchFailure("ECONNREFUSED"), fetchFailure("ENOTFOUND")]);
 await assert.rejects(() => synthesizeNarration({ apiKey: "test-key", text: script, fetcher: disconnected.fetcher }), /OPENAI_TTS_CONNECT_FAILED/);

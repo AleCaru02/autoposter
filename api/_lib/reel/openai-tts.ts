@@ -37,9 +37,17 @@ export function estimateTtsCostUsd(seconds: number, characters = 0) {
   return Number((audio + text).toFixed(6));
 }
 
-export async function synthesizeNarration(input: { apiKey: string; text: string; tone?: string | null; fetcher?: typeof fetch }) {
+export function fixedNarrationSpeed(targetSeconds: number, previousSeconds?: number) {
+  if (!previousSeconds || !Number.isFinite(previousSeconds)) return 1.06;
+  return Math.min(1.35, Math.max(0.85, Number((previousSeconds / targetSeconds).toFixed(2))));
+}
+
+export async function synthesizeNarration(input: { apiKey: string; text: string; tone?: string | null; targetSeconds?: number; previousSeconds?: number; fetcher?: typeof fetch }) {
   const text = input.text.split(/\r?\n/).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n\n");
   if (text.length < 20 || text.length > 4000) throw new Error("REEL_TTS_INPUT_INVALID");
+  const timing = input.targetSeconds
+    ? ` Completa tutte le parole in circa ${input.targetSeconds} secondi, con cadenza da conversazione e pause brevi, anche quando cambi argomento.`
+    : "";
   const request = () => (input.fetcher ?? fetch)("https://api.openai.com/v1/audio/speech", {
     method: "POST",
     headers: { authorization: `Bearer ${input.apiKey}`, "content-type": "application/json" },
@@ -49,7 +57,8 @@ export async function synthesizeNarration(input: { apiKey: string; text: string;
       model: REEL_TTS_MODEL,
       voice: REEL_TTS_VOICE,
       input: text,
-      instructions: narrationDirection(input.tone),
+      instructions: narrationDirection(input.tone) + timing,
+      ...(input.targetSeconds ? { speed: fixedNarrationSpeed(input.targetSeconds, input.previousSeconds) } : {}),
       response_format: "mp3",
     }),
   });
