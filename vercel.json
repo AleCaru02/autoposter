@@ -8,11 +8,11 @@
     },
     {
       "path": "/api/cron-social",
-      "schedule": "*/5 * * * *"
+      "schedule": "*/15 * * * *"
     },
     {
       "path": "/api/render/tick",
-      "schedule": "30 * * * *"
+      "schedule": "5 * * * *"
     },
     {
       "path": "/api/cron-gbp-daily",
