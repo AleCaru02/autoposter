@@ -8,7 +8,7 @@
     },
     {
       "path": "/api/cron-social",
-      "schedule": "*/15 * * * *"
+      "schedule": "*/30 * * * *"
     },
     {
       "path": "/api/render/tick",
